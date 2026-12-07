@@ -10,6 +10,9 @@ export function resolveLinksTelemetryEndpoint(): string {
     return `${configured.replace(/\/$/, '')}/api/telemetry`;
   }
   const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  if (host === 'links.sunshade.icu' || host === 'sunshade-links.pages.dev') {
+    return 'https://hub.sunshade.icu/api/telemetry';
+  }
   const isStaging =
     host.includes('-stag') ||
     host.includes('staging') ||

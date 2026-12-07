@@ -10,12 +10,39 @@ vi.mock("next/navigation", () => ({
 import { LinksTelemetryProvider, resolveLinksTelemetryEndpoint } from "./LinksTelemetryProvider";
 
 describe("LinksTelemetryProvider", () => {
+  const originalWindow = globalThis.window;
+
   afterEach(() => {
     vi.restoreAllMocks();
     delete process.env.NEXT_PUBLIC_HUB_API_URL;
+    (globalThis as unknown as { window: unknown }).window = originalWindow;
   });
 
-  it("renders children cleanly under SSR and resolves Hub telemetry endpoint", () => {
+  it("distinguishes production Pages, staging Pages, and canonical Links hostnames", () => {
+    delete process.env.NEXT_PUBLIC_HUB_API_URL;
+
+    (globalThis as unknown as { window: { location: { hostname: string } } }).window = {
+      location: { hostname: "sunshade-links.pages.dev" },
+    };
+    expect(resolveLinksTelemetryEndpoint()).toBe("https://hub.sunshade.icu/api/telemetry");
+
+    (globalThis as unknown as { window: { location: { hostname: string } } }).window = {
+      location: { hostname: "links.sunshade.icu" },
+    };
+    expect(resolveLinksTelemetryEndpoint()).toBe("https://hub.sunshade.icu/api/telemetry");
+
+    (globalThis as unknown as { window: { location: { hostname: string } } }).window = {
+      location: { hostname: "staging.sunshade-links.pages.dev" },
+    };
+    expect(resolveLinksTelemetryEndpoint()).toBe("https://hub-stag.sunshade.icu/api/telemetry");
+
+    (globalThis as unknown as { window: { location: { hostname: string } } }).window = {
+      location: { hostname: "links-stag.sunshade.icu" },
+    };
+    expect(resolveLinksTelemetryEndpoint()).toBe("https://hub-stag.sunshade.icu/api/telemetry");
+  });
+
+  it("renders children cleanly under SSR and resolves explicit Hub override", () => {
     process.env.NEXT_PUBLIC_HUB_API_URL = "https://hub-stag.sunshade.icu/";
     expect(resolveLinksTelemetryEndpoint()).toBe("https://hub-stag.sunshade.icu/api/telemetry");
 
