@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@digitalcanopy/analytics": "^0.2.0",
     "@digitalcanopy/links": "^1.0.0",
     "@sunshade/htn-trust-engine": "*",
     "@supabase/supabase-js": "^2.49.1",
