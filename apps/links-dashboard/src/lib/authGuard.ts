@@ -58,6 +58,18 @@ function parseCookieHeader(cookieHeader: string): Array<{ name: string; value: s
     });
 }
 
+function decodeBase64Url(value: string): string | null {
+  try {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 function extractSupabaseAccessToken(cookieHeader: string): string | null {
   const cookies = parseCookieHeader(cookieHeader);
   const authCookies = new Map<string, string>();
@@ -84,11 +96,13 @@ function extractSupabaseAccessToken(cookieHeader: string): string | null {
       }
     }
 
-    const value = chunks.join("");
+    let value = chunks.join("");
     if (!value) continue;
 
-    if (value.split(".").length === 3) {
-      return value;
+    if (value.startsWith("base64-")) {
+      const decoded = decodeBase64Url(value.slice("base64-".length));
+      if (!decoded) continue;
+      value = decoded;
     }
 
     try {
@@ -101,7 +115,10 @@ function extractSupabaseAccessToken(cookieHeader: string): string | null {
         if (typeof token === "string") return token;
       }
     } catch {
-      // Continue through auth failure path below.
+    }
+
+    if (value.split(".").length === 3) {
+      return value;
     }
   }
 
