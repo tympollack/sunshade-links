@@ -16,8 +16,12 @@ export default async function LoginPage({
   if (data.user) redirect(next);
 
   const headerList = await headers();
-  const host = headerList.get('x-forwarded-host') || headerList.get('host') || '';
-  const proto = headerList.get('x-forwarded-proto') || 'https';
+  const requestHost = headerList.get('host') || '';
+  const forwardedHost = headerList.get('x-links-original-host') || headerList.get('x-forwarded-host') || '';
+  const host = forwardedHost === 'sunshade.icu' || forwardedHost.endsWith('.sunshade.icu') ? forwardedHost : requestHost;
+  const proto = host === forwardedHost
+    ? headerList.get('x-links-original-proto') || headerList.get('x-forwarded-proto') || 'https'
+    : headerList.get('x-forwarded-proto') || 'https';
   const isSunShadeDomain = host === 'sunshade.icu' || host.endsWith('.sunshade.icu');
   // SunShade subdomains share the Hub auth cookie, so Hub can return directly
   // to the product destination. Cloudflare Pages/preview origins cannot read
