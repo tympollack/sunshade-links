@@ -1,3 +1,5 @@
+export const runtime = "edge";
+
 import { NextRequest, NextResponse } from "next/server";
 import { getBioProfile, saveBioProfile, BioProfile } from "@/lib/bioStore";
 import * as authGuard from "@/lib/authGuard";
@@ -26,7 +28,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         ...defaultProf,
         username: data.username,
         displayName: data.display_name || defaultProf.displayName,
-        bio: data.bio ?? defaultProf.bio,
+        bio: data.bio_text ?? defaultProf.bio,
         avatarUrl: data.avatar_url ?? defaultProf.avatarUrl,
         theme: (data.theme_config?.theme as any) || defaultProf.theme,
         links: data.theme_config?.links || defaultProf.links || [],
@@ -63,7 +65,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const cleanUsername = username.toLowerCase().replace(/^@/, "");
 
     // 2. Validate tenant ownership (SEC_0002)
-    const isSystemAdmin = auth.role === "service_role" || auth.tenantId === "ten_master";
+    const isSystemAdmin = auth.role === "service_role" || auth.tenantId === "00000000-0000-0000-0000-000000000000";
     const supabase = getServiceSupabase();
 
     let existingTenantId: string | null = null;
@@ -116,7 +118,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
             username: cleanUsername,
             tenant_id: auth.tenantId,
             display_name: body.displayName,
-            bio: body.bio,
+            bio_text: body.bio,
             avatar_url: body.avatarUrl,
             theme_config: {
               theme: body.theme,

@@ -1,3 +1,5 @@
+export const runtime = "edge";
+
 import React from "react";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -24,7 +26,7 @@ async function fetchAuthoritativeBioProfile(username: string): Promise<BioProfil
         ...defaultProf,
         username: data.username,
         displayName: data.display_name || defaultProf.displayName,
-        bio: data.bio ?? defaultProf.bio,
+        bio: data.bio_text ?? defaultProf.bio,
         avatarUrl: data.avatar_url ?? defaultProf.avatarUrl,
         theme: (data.theme_config?.theme as any) || defaultProf.theme,
         links: data.theme_config?.links || defaultProf.links || [],
