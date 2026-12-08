@@ -13,11 +13,13 @@ async function getBrowserSupabase(): Promise<BrowserSupabaseClient> {
   return browserSupabase;
 }
 
+export type AuthFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
 interface AuthContextValue {
   session: Session | null;
   loading: boolean;
   signOut: () => Promise<void>;
-  authFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  authFetch: AuthFetch;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);

@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Modal, Skeleton } from "@digitalcanopy/ui";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { fetchAllLinkRows } from "@/lib/linkRowsClient";
 
 interface LinkRow {
   id: string;
@@ -62,6 +63,7 @@ export default function LinksListingPage() {
   const [slug, setSlug] = useState("");
   const [title, setTitle] = useState("");
   const [destination, setDestination] = useState("");
+  const [password, setPassword] = useState("");
 
   const load = useCallback(async () => {
     if (!session) {
@@ -72,10 +74,7 @@ export default function LinksListingPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await authFetch("/api/v1/links?limit=100");
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) throw new Error(json.error || `Unable to load links (${res.status})`);
-      setRows(json.data || []);
+      setRows(await fetchAllLinkRows<LinkRow>(authFetch));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load links");
     } finally {
@@ -88,6 +87,9 @@ export default function LinksListingPage() {
   }, [authLoading, load]);
 
   const campaigns = useMemo(() => groupCampaigns(rows), [rows]);
+
+  const closeCreateModal = useCallback(() => setCreateOpen(false), []);
+  const closeDeleteModal = useCallback(() => setDeleteCampaign(null), []);
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -102,6 +104,7 @@ export default function LinksListingPage() {
           title: title.trim() || slug.trim(),
           destination_url: destination.trim(),
           channel_tag: "direct",
+          password: password || undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -194,8 +197,12 @@ export default function LinksListingPage() {
         )}
       </div>
 
-      <Modal isOpen={createOpen} onClose={() => setCreateOpen(false)} title="Create New Link" size="sm">
+      <Modal isOpen={createOpen} onClose={closeCreateModal} title="Create New Link" size="sm">
         <form onSubmit={handleCreate} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-mono text-slate-300">Short Slug</label>
+            <input required pattern="[A-Za-z0-9_-]+" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="summer-launch" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
+          </div>
           <div>
             <label className="mb-1 block text-xs font-mono text-slate-300">Title</label>
             <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Launch campaign" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
@@ -204,17 +211,21 @@ export default function LinksListingPage() {
             <label className="mb-1 block text-xs font-mono text-slate-300">Destination URL</label>
             <input required type="url" value={destination} onChange={(e) => setDestination(e.target.value)} placeholder="https://sunshade.icu/launch" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
           </div>
+          <div>
+            <label className="mb-1 block text-xs font-mono text-slate-300">Password protection (optional)</label>
+            <input type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Leave blank for a public link" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
+          </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
+            <button type="button" onClick={closeCreateModal} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
             <button disabled={mutating} type="submit" className="rounded bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50">{mutating ? "Creating…" : "Create Link"}</button>
           </div>
         </form>
       </Modal>
 
-      <Modal isOpen={!!deleteCampaign} onClose={() => setDeleteCampaign(null)} title="Delete link campaign?" size="sm">
+      <Modal isOpen={!!deleteCampaign} onClose={closeDeleteModal} title="Delete link campaign?" size="sm">
         <p className="text-sm leading-6 text-slate-400">This will delete <strong className="text-slate-200">/{deleteCampaign?.slug}</strong> and all {deleteCampaign?.channelCount} channel rows. This cannot be undone.</p>
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={() => setDeleteCampaign(null)} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
+          <button type="button" onClick={closeDeleteModal} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
           <button type="button" disabled={mutating} onClick={confirmDelete} className="rounded bg-rose-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{mutating ? "Deleting…" : "Delete Campaign"}</button>
         </div>
       </Modal>

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { authenticateRequest, AuthError } from "../../../../lib/authGuard";
 import { getServiceSupabase } from "../../../../lib/supabase";
 import { invalidateLinkKvCache } from "../../../../lib/cacheInvalidation";
+import { hashPasswordForStorage } from "../../../../lib/passwords";
 
 const CreateLinkSchema = z.object({
   slug: z
@@ -26,7 +27,14 @@ const CreateLinkSchema = z.object({
   click_limit: z.number().int().positive().nullable().optional(),
   expires_at: z.string().datetime().nullable().optional(),
   is_active: z.boolean().default(true),
+  password: z.string().min(8, "Password must be at least 8 characters").max(128).optional(),
 });
+
+
+function isReservedSlug(slug: string): boolean {
+  const normalized = slug.toLowerCase();
+  return ["api", "login", "auth", "links", "bio", "_next"].includes(normalized) || normalized.startsWith("@");
+}
 
 function normalizeOverviewRow(row: any) {
   return {
@@ -123,6 +131,12 @@ export async function POST(request: NextRequest) {
 
     const payload = parseResult.data;
     const channelTag = payload.channel_tag || "direct";
+    if (isReservedSlug(payload.slug)) {
+      return NextResponse.json(
+        { success: false, error: `Slug '/${payload.slug}' is reserved for dashboard routing`, details: { slug: ["Choose a non-reserved slug"] } },
+        { status: 400 }
+      );
+    }
     const supabase = getServiceSupabase();
 
     // Check for unique (slug, channel_tag) tuple across shared platform (BUG_0008, ANALYSIS_0002)
@@ -149,6 +163,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let inheritedDirect: any = null;
+    if (channelTag !== "direct") {
+      const { data: directRow, error: directError } = await supabase
+        .schema("links" as any)
+        .from("short_links")
+        .select("id, trust_score, trust_flags, is_password_protected")
+        .eq("tenant_id", auth.tenantId)
+        .eq("slug", payload.slug)
+        .eq("channel_tag", "direct")
+        .maybeSingle();
+
+      if (directError) {
+        return NextResponse.json({ success: false, error: directError.message }, { status: 500 });
+      }
+      inheritedDirect = directRow;
+    }
+
     const insertPayload: Record<string, unknown> = {
       tenant_id: auth.tenantId,
       slug: payload.slug,
@@ -158,8 +189,9 @@ export async function POST(request: NextRequest) {
       click_limit: payload.click_limit ?? null,
       expires_at: payload.expires_at ?? null,
       is_active: payload.is_active,
-      trust_score: 100,
-      trust_flags: {},
+      trust_score: inheritedDirect?.trust_score ?? 100,
+      trust_flags: inheritedDirect?.trust_flags ?? {},
+      is_password_protected: Boolean(payload.password || inheritedDirect?.is_password_protected),
     };
     if (payload.description) {
       insertPayload.description = payload.description;
@@ -174,6 +206,38 @@ export async function POST(request: NextRequest) {
 
     if (error) {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    }
+
+    let passwordHash: string | null = null;
+    if (payload.password) {
+      passwordHash = await hashPasswordForStorage(payload.password);
+    } else if (inheritedDirect?.is_password_protected) {
+      const { data: directSecret, error: secretLookupError } = await supabase
+        .schema("links" as any)
+        .from("short_link_secrets")
+        .select("password_hash")
+        .eq("link_id", inheritedDirect.id)
+        .maybeSingle();
+      if (secretLookupError) {
+        await supabase.schema("links" as any).from("short_links").delete().eq("id", created.id).eq("tenant_id", auth.tenantId);
+        return NextResponse.json({ success: false, error: secretLookupError.message }, { status: 500 });
+      }
+      passwordHash = directSecret?.password_hash || null;
+    }
+
+    if (insertPayload.is_password_protected) {
+      if (!passwordHash) {
+        await supabase.schema("links" as any).from("short_links").delete().eq("id", created.id).eq("tenant_id", auth.tenantId);
+        return NextResponse.json({ success: false, error: "Password protection could not be inherited from the direct channel" }, { status: 500 });
+      }
+      const { error: secretError } = await supabase
+        .schema("links" as any)
+        .from("short_link_secrets")
+        .insert({ link_id: created.id, password_hash: passwordHash });
+      if (secretError) {
+        await supabase.schema("links" as any).from("short_links").delete().eq("id", created.id).eq("tenant_id", auth.tenantId);
+        return NextResponse.json({ success: false, error: secretError.message }, { status: 500 });
+      }
     }
 
     return NextResponse.json({ success: true, data: created }, { status: 201 });
