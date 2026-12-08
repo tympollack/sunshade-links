@@ -104,6 +104,7 @@ export default function LinksListingPage() {
           title: title.trim() || slug.trim(),
           destination_url: destination.trim(),
           channel_tag: "direct",
+          password: password || undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));

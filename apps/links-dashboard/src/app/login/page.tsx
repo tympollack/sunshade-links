@@ -18,8 +18,12 @@ export default async function LoginPage({
   const headerList = await headers();
   const host = headerList.get('x-forwarded-host') || headerList.get('host') || '';
   const proto = headerList.get('x-forwarded-proto') || 'https';
+  const isSunShadeDomain = host === 'sunshade.icu' || host.endsWith('.sunshade.icu');
   // SunShade subdomains share the Hub auth cookie, so Hub can return directly
-  // to the product destination without a token-bearing callback hop.
-  const returnUrl = `${proto}://${host}${next}`;
+  // to the product destination. Cloudflare Pages/preview origins cannot read
+  // that cookie and must complete the authorization-code callback locally.
+  const returnUrl = isSunShadeDomain
+    ? `${proto}://${host}${next}`
+    : `${proto}://${host}/auth/callback?next=${encodeURIComponent(next)}`;
   redirect(getHubLoginUrl(returnUrl, host));
 }

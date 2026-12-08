@@ -30,6 +30,12 @@ const CreateLinkSchema = z.object({
   password: z.string().min(8, "Password must be at least 8 characters").max(128).optional(),
 });
 
+
+function isReservedSlug(slug: string): boolean {
+  const normalized = slug.toLowerCase();
+  return ["api", "login", "auth", "links", "bio", "_next"].includes(normalized) || normalized.startsWith("@");
+}
+
 function normalizeOverviewRow(row: any) {
   return {
     ...row,
@@ -125,6 +131,12 @@ export async function POST(request: NextRequest) {
 
     const payload = parseResult.data;
     const channelTag = payload.channel_tag || "direct";
+    if (isReservedSlug(payload.slug)) {
+      return NextResponse.json(
+        { success: false, error: `Slug '/${payload.slug}' is reserved for dashboard routing`, details: { slug: ["Choose a non-reserved slug"] } },
+        { status: 400 }
+      );
+    }
     const supabase = getServiceSupabase();
 
     // Check for unique (slug, channel_tag) tuple across shared platform (BUG_0008, ANALYSIS_0002)

@@ -71,10 +71,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
     setLoading(true);
     setError(null);
     try {
-      const res = await authFetch(`/api/v1/links?slug=${encodeURIComponent(slug)}&limit=100`);
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) throw new Error(json.error || `Unable to load /${slug} (${res.status})`);
-      setRows(json.data || []);
+      setRows(await fetchAllLinkRows<ApiLinkRow>(authFetch, `slug=${encodeURIComponent(slug)}`));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load link");
     } finally {
