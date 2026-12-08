@@ -17,6 +17,14 @@ queue = "links-telemetry-queue-dev"
 max_batch_size = 100
 max_batch_timeout = 10
 
+[[durable_objects.bindings]]
+name = "CLICK_COUNTER"
+class_name = "ClickCounter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ClickCounter"]
+
 [[ratelimits]]
 name = "RATE_LIMITER"
 namespace_id = "1001"
@@ -47,6 +55,14 @@ queue = "links-telemetry-queue-staging"
 max_batch_size = 100
 max_batch_timeout = 10
 
+[[env.staging.durable_objects.bindings]]
+name = "CLICK_COUNTER"
+class_name = "ClickCounter"
+
+[[env.staging.migrations]]
+tag = "staging-v1"
+new_sqlite_classes = ["ClickCounter"]
+
 [[env.staging.ratelimits]]
 name = "RATE_LIMITER"
 namespace_id = "1002"
@@ -75,6 +91,14 @@ queue = "links-telemetry-queue-prod"
 queue = "links-telemetry-queue-prod"
 max_batch_size = 100
 max_batch_timeout = 10
+
+[[env.production.durable_objects.bindings]]
+name = "CLICK_COUNTER"
+class_name = "ClickCounter"
+
+[[env.production.migrations]]
+tag = "production-v1"
+new_sqlite_classes = ["ClickCounter"]
 
 [[env.production.ratelimits]]
 name = "RATE_LIMITER"

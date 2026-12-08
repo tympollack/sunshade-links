@@ -14,6 +14,7 @@ export interface Env {
   LINKS_KV: KVNamespace;
   TELEMETRY_QUEUE: Queue<TelemetryPayload>;
   RATE_LIMITER: RateLimiterBinding;
+  CLICK_COUNTER?: DurableObjectNamespace;
   SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   DASHBOARD_ORIGIN?: string;
@@ -32,6 +33,104 @@ export interface CachedLinkRecord {
   channel_tag?: string;
   trust_score?: number;
   trust_flags?: Record<string, unknown>;
+}
+
+
+interface ClickCounterResponse {
+  allowed: boolean;
+  count: number;
+}
+
+export class ClickCounter {
+  constructor(private readonly state: DurableObjectState) {}
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405 });
+    }
+
+    let body: { action?: string; limit?: number; linkId?: string };
+    try {
+      body = await request.json();
+    } catch {
+      return new Response("Invalid counter request", { status: 400 });
+    }
+
+    const limit = Number(body.limit);
+    const linkId = typeof body.linkId === "string" ? body.linkId : "";
+    const action = body.action;
+    if (!linkId || !Number.isInteger(limit) || limit <= 0 || (action !== "peek" && action !== "reserve")) {
+      return new Response("Invalid counter request", { status: 400 });
+    }
+
+    let count = (await this.state.storage.get<number>("count")) ?? 0;
+
+    if (count >= limit) {
+      return Response.json({ allowed: false, count } satisfies ClickCounterResponse);
+    }
+
+    if (action === "reserve") {
+      count += 1;
+      await this.state.storage.put("count", count);
+    }
+
+    return Response.json({ allowed: true, count } satisfies ClickCounterResponse);
+  }
+}
+
+async function counterRequest(
+  env: Env,
+  linkId: string,
+  limit: number,
+  action: "peek" | "reserve"
+): Promise<ClickCounterResponse | null> {
+  if (!env.CLICK_COUNTER) return null;
+
+  try {
+    const objectId = env.CLICK_COUNTER.idFromName(linkId);
+    const stub = env.CLICK_COUNTER.get(objectId);
+    const response = await stub.fetch("https://click-counter.internal/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, limit, linkId }),
+    });
+    if (!response.ok) return null;
+    return await response.json() as ClickCounterResponse;
+  } catch {
+    return null;
+  }
+}
+
+async function getClickCount(env: Env, linkId: string, limit: number): Promise<number | null> {
+  const counter = await counterRequest(env, linkId, limit, "peek");
+  if (counter) return counter.count;
+
+  if (!env.LINKS_KV) return null;
+  try {
+    const countStr = await env.LINKS_KV.get(`clicks:${linkId}`);
+    return countStr ? parseInt(countStr, 10) || 0 : 0;
+  } catch {
+    return null;
+  }
+}
+
+async function reserveClick(env: Env, linkId: string, limit: number): Promise<"reserved" | "exceeded" | "unavailable"> {
+  if (env.CLICK_COUNTER) {
+    const counter = await counterRequest(env, linkId, limit, "reserve");
+    if (!counter) return "unavailable";
+    return counter.allowed ? "reserved" : "exceeded";
+  }
+
+  if (!env.LINKS_KV) return "unavailable";
+  try {
+    const countStr = await env.LINKS_KV.get(`clicks:${linkId}`);
+    const currentClicks = countStr ? parseInt(countStr, 10) || 0 : 0;
+    if (currentClicks >= limit) return "exceeded";
+    await env.LINKS_KV.put(`clicks:${linkId}`, String(currentClicks + 1));
+    return "reserved";
+  } catch {
+    return "unavailable";
+  }
 }
 
 const WORKER_START_TIME = Date.now();
@@ -468,18 +567,8 @@ export default {
     }
 
     if (linkRecord.click_limit != null && linkRecord.click_limit > 0) {
-      const clickCountKey = `clicks:${linkRecord.id}`;
-      let currentClicks = 0;
-      if (env.LINKS_KV) {
-        try {
-          const countStr = await env.LINKS_KV.get(clickCountKey);
-          currentClicks = countStr ? parseInt(countStr, 10) : 0;
-        } catch (kvErr) {
-          console.warn("KV counter read failure for click limit check:", kvErr);
-          currentClicks = 0;
-        }
-      }
-      if (currentClicks >= linkRecord.click_limit) {
+      const currentClicks = await getClickCount(env, linkRecord.id, linkRecord.click_limit);
+      if (currentClicks !== null && currentClicks >= linkRecord.click_limit) {
         return new Response("Link Click Limit Exceeded (410 Gone)", {
           status: 410,
           headers: { "Content-Type": "text/plain" },
@@ -609,30 +698,19 @@ export default {
     }
 
     if (linkRecord.click_limit != null && linkRecord.click_limit > 0) {
-      const clickCountKey = `clicks:${linkRecord.id}`;
-      let currentClicks = 0;
-      if (env.LINKS_KV) {
-        try {
-          const countStr = await env.LINKS_KV.get(clickCountKey);
-          currentClicks = countStr ? parseInt(countStr, 10) : 0;
-        } catch (kvErr) {
-          console.warn("KV counter read failure for click limit check:", kvErr);
-          currentClicks = 0;
-        }
-      }
-      if (currentClicks >= linkRecord.click_limit) {
+      // Atomically reserve the click count before redirecting (BUG_0001)
+      const reservation = await reserveClick(env, linkRecord.id, linkRecord.click_limit);
+      if (reservation === "exceeded") {
         return new Response("Link Click Limit Exceeded (410 Gone)", {
           status: 410,
           headers: { "Content-Type": "text/plain" },
         });
       }
-      // Atomically reserve the click count in KV before redirecting (BUG_0001)
-      if (env.LINKS_KV) {
-        try {
-          await env.LINKS_KV.put(clickCountKey, String(currentClicks + 1));
-        } catch (kvPutErr) {
-          console.warn("KV counter update failure:", kvPutErr);
-        }
+      if (reservation !== "reserved") {
+        return new Response("Click limit enforcement unavailable", {
+          status: 503,
+          headers: { "Content-Type": "text/plain" },
+        });
       }
     }
 
