@@ -159,7 +159,7 @@ describe("Bio API Route /api/v1/bio/[username] (SEC_0001, BUG_0003)", () => {
       data: {
         username: "tymz",
         display_name: "Tymz from DB",
-        bio: "DB Bio",
+        bio_text: "DB Bio",
         avatar_url: "https://example.com/avatar.png",
         theme_config: { theme: "emerald", links: [] },
       },

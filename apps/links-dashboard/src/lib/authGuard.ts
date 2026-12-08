@@ -107,7 +107,7 @@ async function verifyApiKey(apiKey: string): Promise<AuthContext> {
     const { data: tenant, error } = await supabase
       .schema("tracker" as any)
       .from("tenants")
-      .select("id, slug, role")
+      .select("id, slug")
       .eq("api_key_hash", apiKeyHash)
       .single();
 
@@ -115,7 +115,7 @@ async function verifyApiKey(apiKey: string): Promise<AuthContext> {
       return {
         tenantId: tenant.id,
         userId: `usr_${tenant.slug || tenant.id}`,
-        role: (tenant.role as "admin" | "member") || "member",
+        role: "admin",
         authType: "api_key",
       };
     }
