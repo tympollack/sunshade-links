@@ -63,6 +63,7 @@ export default function LinksListingPage() {
   const [slug, setSlug] = useState("");
   const [title, setTitle] = useState("");
   const [destination, setDestination] = useState("");
+  const [password, setPassword] = useState("");
 
   const load = useCallback(async () => {
     if (!session) {
@@ -208,6 +209,10 @@ export default function LinksListingPage() {
           <div>
             <label className="mb-1 block text-xs font-mono text-slate-300">Destination URL</label>
             <input required type="url" value={destination} onChange={(e) => setDestination(e.target.value)} placeholder="https://sunshade.icu/launch" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-mono text-slate-300">Password protection (optional)</label>
+            <input type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Leave blank for a public link" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={closeCreateModal} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
