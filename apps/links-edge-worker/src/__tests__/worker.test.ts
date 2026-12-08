@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import worker, { Env, CachedLinkRecord } from "../index";
+import worker, { ClickCounter, Env, CachedLinkRecord } from "../index";
 
 describe("Worker Fetch Handler", () => {
   let mockEnv: Env;
@@ -472,6 +472,91 @@ describe("Worker Fetch Handler", () => {
     const res = await worker.fetch(req, mockEnv, mockCtx);
     expect(res.status).toBe(410);
     expect(await res.text()).toContain("Link Click Limit Exceeded");
+  });
+
+
+  it("uses the Durable Object counter for click-limit reservations when bound", async () => {
+    const limitedRecord: CachedLinkRecord = {
+      id: "lnk_durable_limited",
+      tenant_id: "ten_1",
+      slug: "durable-capped",
+      destination_url: "https://example.com/limited",
+      is_active: true,
+      click_limit: 10,
+    };
+    (mockEnv.LINKS_KV.get as any).mockImplementation((key: string) => {
+      if (key.startsWith("slug:")) return Promise.resolve(limitedRecord);
+      return Promise.resolve(null);
+    });
+    const counterFetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ allowed: true, count: 5 })));
+    const objectId = {} as DurableObjectId;
+    const getStub = vi.fn().mockReturnValue({ fetch: counterFetch });
+    mockEnv.CLICK_COUNTER = {
+      idFromName: vi.fn().mockReturnValue(objectId),
+      get: getStub,
+    } as any;
+
+    const res = await worker.fetch(new Request("https://links.sunshade.icu/durable-capped"), mockEnv, mockCtx);
+
+    expect(res.status).toBe(302);
+    expect(getStub).toHaveBeenCalledWith(objectId);
+    expect(counterFetch).toHaveBeenCalledTimes(2);
+    const actions = counterFetch.mock.calls.map((call) => JSON.parse((call[1] as RequestInit).body as string).action);
+    expect(actions).toEqual(["peek", "reserve"]);
+    expect(mockEnv.LINKS_KV.put).not.toHaveBeenCalledWith("clicks:lnk_durable_limited", expect.anything());
+  });
+
+  it("fails closed when the Durable Object click counter is unavailable", async () => {
+    const limitedRecord: CachedLinkRecord = {
+      id: "lnk_counter_unavailable",
+      tenant_id: "ten_1",
+      slug: "counter-unavailable",
+      destination_url: "https://example.com/limited",
+      is_active: true,
+      click_limit: 1,
+    };
+    (mockEnv.LINKS_KV.get as any).mockImplementation((key: string) => {
+      if (key.startsWith("slug:")) return Promise.resolve(limitedRecord);
+      if (key === "clicks:lnk_counter_unavailable") return Promise.resolve("0");
+      return Promise.resolve(null);
+    });
+    const counterFetch = vi.fn().mockResolvedValue(new Response("error", { status: 503 }));
+    mockEnv.CLICK_COUNTER = {
+      idFromName: vi.fn().mockReturnValue({} as DurableObjectId),
+      get: vi.fn().mockReturnValue({ fetch: counterFetch }),
+    } as any;
+
+    const res = await worker.fetch(new Request("https://links.sunshade.icu/counter-unavailable"), mockEnv, mockCtx);
+
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain("Click limit enforcement unavailable");
+  });
+
+  it("does not import stale legacy KV counts into a new Durable Object counter", async () => {
+    const stored = new Map<string, number>();
+    const state = {
+      storage: {
+        get: vi.fn().mockImplementation((key: string) => Promise.resolve(stored.get(key))),
+        put: vi.fn().mockImplementation((key: string, value: number) => {
+          stored.set(key, value);
+          return Promise.resolve();
+        }),
+      },
+    };
+    (mockEnv.LINKS_KV.get as any).mockImplementation((key: string) => {
+      if (key === "clicks:lnk_seed") return Promise.resolve("3");
+      return Promise.resolve(null);
+    });
+    const counter = new ClickCounter(state as any);
+
+    const res = await counter.fetch(new Request("https://click-counter.internal/", {
+      method: "POST",
+      body: JSON.stringify({ action: "reserve", limit: 4, linkId: "lnk_seed" }),
+    }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ allowed: true, count: 1 });
+    expect(stored.get("count")).toBe(1);
   });
 
   it("enforces rate limits on repeated failed password attempts (SEC_0003)", async () => {
