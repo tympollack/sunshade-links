@@ -312,7 +312,7 @@ export default {
     // 6. Slug Parsing: GET /:slug or GET /:slug/:channel
     const segments = pathname.split("/").filter(Boolean);
     if (segments.length === 0) {
-      return Response.redirect("https://sunshade.icu", 302);
+      return Response.redirect(`${url.origin}/links`, 302);
     }
 
     const slug = segments[0];
