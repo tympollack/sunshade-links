@@ -65,7 +65,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const cleanUsername = username.toLowerCase().replace(/^@/, "");
 
     // 2. Validate tenant ownership (SEC_0002)
-    const isSystemAdmin = auth.role === "service_role" || auth.tenantId === "ten_master";
+    const isSystemAdmin = auth.role === "service_role" || auth.tenantId === "00000000-0000-0000-0000-000000000000";
     const supabase = getServiceSupabase();
 
     let existingTenantId: string | null = null;

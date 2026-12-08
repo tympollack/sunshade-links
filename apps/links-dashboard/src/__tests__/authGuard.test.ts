@@ -17,6 +17,8 @@ describe("authenticateRequest", () => {
   beforeEach(() => {
     delete process.env.DEV_AUTH_BYPASS_KEY;
     delete process.env.SUNSHADE_API_KEY;
+    delete process.env.MASTER_API_KEY;
+    delete process.env.LINKS_API_KEY;
   });
 
   it("throws AuthError on missing authorization and cookie", async () => {
@@ -50,11 +52,23 @@ describe("authenticateRequest", () => {
     });
 
     const auth = await authenticateRequest(req);
-    expect(auth.tenantId).toBe("ten_master");
+    expect(auth.tenantId).toBe("00000000-0000-0000-0000-000000000000");
     expect(auth.role).toBe("service_role");
     expect(auth.authType).toBe("api_key");
   });
 
+
+  it("authenticates an unprefixed MASTER_API_KEY before JWT fallback", async () => {
+    process.env.MASTER_API_KEY = "opaque-master-secret-without-prefix";
+    const req = new Request("https://links.sunshade.icu/api/v1/links", {
+      headers: { Authorization: "Bearer opaque-master-secret-without-prefix" },
+    });
+
+    const auth = await authenticateRequest(req);
+    expect(auth.tenantId).toBe("00000000-0000-0000-0000-000000000000");
+    expect(auth.role).toBe("service_role");
+    expect(auth.authType).toBe("api_key");
+  });
 
   it("authenticates tenant API keys by SHA-256 hash without reading plaintext keys", async () => {
     const key = "tk_live_tenant_secret";

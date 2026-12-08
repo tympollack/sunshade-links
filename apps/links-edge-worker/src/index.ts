@@ -454,14 +454,6 @@ export default {
           headers: { "Content-Type": "text/plain" },
         });
       }
-      // Atomically reserve the click count in KV before redirecting (BUG_0001)
-      if (env.LINKS_KV) {
-        try {
-          await env.LINKS_KV.put(clickCountKey, String(currentClicks + 1));
-        } catch (kvPutErr) {
-          console.warn("KV counter update failure:", kvPutErr);
-        }
-      }
     }
 
     // 11. Password Challenge Gate (SEC_0001, SEC_0003 & SEC_0004)
@@ -583,6 +575,34 @@ export default {
 
     if (channelTag && !destObj.searchParams.has("channel")) {
       destObj.searchParams.set("channel", channelTag);
+    }
+
+    if (linkRecord.click_limit != null && linkRecord.click_limit > 0) {
+      const clickCountKey = `clicks:${linkRecord.id}`;
+      let currentClicks = 0;
+      if (env.LINKS_KV) {
+        try {
+          const countStr = await env.LINKS_KV.get(clickCountKey);
+          currentClicks = countStr ? parseInt(countStr, 10) : 0;
+        } catch (kvErr) {
+          console.warn("KV counter read failure for click limit check:", kvErr);
+          currentClicks = 0;
+        }
+      }
+      if (currentClicks >= linkRecord.click_limit) {
+        return new Response("Link Click Limit Exceeded (410 Gone)", {
+          status: 410,
+          headers: { "Content-Type": "text/plain" },
+        });
+      }
+      // Atomically reserve the click count in KV before redirecting (BUG_0001)
+      if (env.LINKS_KV) {
+        try {
+          await env.LINKS_KV.put(clickCountKey, String(currentClicks + 1));
+        } catch (kvPutErr) {
+          console.warn("KV counter update failure:", kvPutErr);
+        }
+      }
     }
 
     // 14. Non-blocking Telemetry Enqueue

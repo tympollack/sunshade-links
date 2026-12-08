@@ -66,6 +66,15 @@ export async function authenticateRequest(request: Request): Promise<AuthContext
   }
 
   const token = parts[1].trim();
+  const masterKey = process.env.MASTER_API_KEY || process.env.SUNSHADE_API_KEY || process.env.LINKS_API_KEY;
+  if (masterKey && timingSafeCompare(token, masterKey)) {
+    return {
+      tenantId: "00000000-0000-0000-0000-000000000000",
+      userId: "usr_system",
+      role: "service_role",
+      authType: "api_key",
+    };
+  }
 
   // 1. Check for API Key (prefix tk_live_ or tk_test_)
   if (token.startsWith("tk_live_") || token.startsWith("tk_test_")) {
@@ -93,7 +102,7 @@ async function verifyApiKey(apiKey: string): Promise<AuthContext> {
   const masterKey = process.env.MASTER_API_KEY || process.env.SUNSHADE_API_KEY || process.env.LINKS_API_KEY;
   if (masterKey && timingSafeCompare(apiKey, masterKey)) {
     return {
-      tenantId: "ten_master",
+      tenantId: "00000000-0000-0000-0000-000000000000",
       userId: "usr_system",
       role: "service_role",
       authType: "api_key",

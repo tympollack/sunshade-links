@@ -249,6 +249,39 @@ describe("Worker Fetch Handler", () => {
     expect(res4.headers.get("location")).toBe("https://target.com/vault");
   });
 
+  it("does not consume a click limit until a protected link redirects", async () => {
+    const passwordHash = "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3";
+    const protectedRecord: CachedLinkRecord = {
+      id: "lnk_protected_once",
+      tenant_id: "ten_1",
+      slug: "once-secret",
+      destination_url: "https://target.com/once",
+      is_active: true,
+      password_hash: passwordHash,
+      click_limit: 1,
+      trust_score: 90,
+    };
+
+    (mockEnv.LINKS_KV.get as any).mockImplementation((key: string) => {
+      if (key.startsWith("slug:")) return Promise.resolve(protectedRecord);
+      return Promise.resolve(null);
+    });
+
+    const promptRes = await worker.fetch(new Request("https://links.sunshade.icu/once-secret"), mockEnv, mockCtx);
+    expect(promptRes.status).toBe(401);
+    expect(mockEnv.LINKS_KV.put).not.toHaveBeenCalledWith("clicks:lnk_protected_once", "1");
+
+    const formData = new FormData();
+    formData.set("pass", "123");
+    const postRes = await worker.fetch(new Request("https://links.sunshade.icu/once-secret", {
+      method: "POST",
+      body: formData,
+    }), mockEnv, mockCtx);
+    expect(postRes.status).toBe(303);
+    expect(postRes.headers.get("location")).toBe("https://target.com/once");
+    expect(mockEnv.LINKS_KV.put).toHaveBeenCalledWith("clicks:lnk_protected_once", "1");
+  });
+
   it("verifies salted PBKDF2 password hashes (SEC_0004)", async () => {
     // Generate salt and PBKDF2 hash for "topsecret"
     const saltHex = "0102030405060708090a0b0c0d0e0f10";
