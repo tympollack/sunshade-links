@@ -1,0 +1,63 @@
+import { createServerClient } from '@supabase/ssr';
+import { cookies, headers } from 'next/headers';
+
+function requiredEnv(name: string): string {
+  return process.env[name] || '';
+}
+
+function isLocalHost(host: string): boolean {
+  return host.includes('localhost') || host.includes('127.0.0.1');
+}
+
+export async function createAuthServerClient() {
+  const cookieStore = await cookies();
+  const headersList = await headers();
+  const host = headersList.get('x-forwarded-host') || headersList.get('host') || '';
+  const isSunShadeDomain = host === 'sunshade.icu' || host.endsWith('.sunshade.icu');
+  const secure = process.env.NODE_ENV === 'production' && !isLocalHost(host);
+
+  return createServerClient(
+    requiredEnv('NEXT_PUBLIC_SUPABASE_URL'),
+    requiredEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY'),
+    {
+      cookieOptions: {
+        path: '/',
+        sameSite: 'lax',
+        secure,
+        ...(isSunShadeDomain ? { domain: '.sunshade.icu' } : {}),
+      },
+      cookies: {
+        getAll() {
+          return cookieStore.getAll();
+        },
+        setAll(cookiesToSet) {
+          try {
+            cookiesToSet.forEach(({ name, value, options }) =>
+              cookieStore.set(name, value, {
+                ...options,
+                path: '/',
+                sameSite: 'lax',
+                secure,
+                ...(isSunShadeDomain ? { domain: '.sunshade.icu' } : {}),
+              })
+            );
+          } catch {
+            // Server Components cannot mutate cookies; route handlers can.
+          }
+        },
+      },
+    }
+  );
+}
+
+export function sanitizeNextPath(next: string | null, fallback = '/links'): string {
+  if (!next) return fallback;
+  if (next.startsWith('/') && !next.startsWith('//') && !next.includes('://')) return next;
+  return fallback;
+}
+
+export function getHubLoginUrl(returnTo: string, host?: string): string {
+  const isStaging = (host || '').includes('-stag') || (host || '').includes('staging');
+  const hub = isStaging ? 'https://hub-stag.sunshade.icu' : 'https://hub.sunshade.icu';
+  return `${hub}/login?redirect_to=${encodeURIComponent(returnTo)}`;
+}

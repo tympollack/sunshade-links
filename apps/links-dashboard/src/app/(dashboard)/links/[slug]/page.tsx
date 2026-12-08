@@ -2,466 +2,268 @@
 
 export const runtime = "edge";
 
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import QRCode from "qrcode";
+import { Modal, Skeleton } from "@digitalcanopy/ui";
 import { ChannelRow, ChannelData, formatVanityUrl } from "@/components/links/ChannelRow";
 import { TrustBadge } from "@/components/trust/TrustBadge";
 import { TrustDrawer } from "@/components/trust/TrustDrawer";
-import {
-  getDefaultChannelsForSlug,
-  getChannelsForSlug,
-  addChannelForSlug,
-  deleteChannelForSlug,
-  syncChannelToServer,
-} from "@/lib/store";
+import { useAuth } from "@/components/auth/AuthProvider";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
+interface ApiLinkRow {
+  id: string;
+  slug: string;
+  title?: string;
+  destination_url: string;
+  channel_tag?: string;
+  clicks?: number;
+  total_clicks?: number;
+  trust_score?: number;
+  trust_flags?: Record<string, unknown> | string[];
+  created_at?: string;
+}
+
+function toChannel(row: ApiLinkRow): ChannelData {
+  return {
+    id: row.id,
+    slug: row.slug,
+    channel: row.channel_tag || "direct",
+    destination: row.destination_url,
+    clicks: Number(row.clicks ?? row.total_clicks ?? 0),
+    trustScore: row.trust_score ?? undefined,
+  };
+}
+
+function trustFlags(row?: ApiLinkRow): string[] {
+  if (!row?.trust_flags) return [];
+  if (Array.isArray(row.trust_flags)) return row.trust_flags.map(String);
+  return Object.keys(row.trust_flags).filter((key) => Boolean((row.trust_flags as Record<string, unknown>)[key]));
+}
+
 export default function LinkChannelsPage({ params }: PageProps) {
   const unwrappedParams = React.use(params);
-  const slug = unwrappedParams.slug || "link";
-
-  // Initialize with server-safe defaults to avoid hydration mismatches
-  const [channels, setChannels] = useState<ChannelData[]>(() =>
-    getDefaultChannelsForSlug(slug)
-  );
+  const slug = unwrappedParams.slug;
+  const { session, loading: authLoading, authFetch } = useAuth();
+  const [rows, setRows] = useState<ApiLinkRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedChannel, setSelectedChannel] = useState<ChannelData | null>(null);
-  const [trustChannel, setTrustChannel] = useState<ChannelData | null>(null);
-  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [trustRow, setTrustRow] = useState<ApiLinkRow | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
-  const [trustDrawerOpen, setTrustDrawerOpen] = useState(false);
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-
-  const handleOpenTrust = (channel: ChannelData) => {
-    setTrustChannel(channel);
-    setTrustDrawerOpen(true);
-  };
-
-  const avgTrustScore =
-    channels.length > 0
-      ? Math.round(
-          channels.reduce((sum, c) => sum + (c.trustScore ?? 100), 0) /
-            channels.length
-        )
-      : 100;
-
-  // New channel form state & validation errors
-  const [newChannelName, setNewChannelName] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<ChannelData | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [mutating, setMutating] = useState(false);
+  const [newChannel, setNewChannel] = useState("");
   const [newDestination, setNewDestination] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
 
-  // Load persisted channels after mount to ensure seamless hydration and sync with backend
-  useEffect(() => {
-    setChannels(getChannelsForSlug(slug));
-
-    // Fetch server-persisted channels for this slug
-    fetch(`/api/v1/links?search=${encodeURIComponent(slug)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.success && Array.isArray(json.data) && json.data.length > 0) {
-          const serverChannels: ChannelData[] = json.data
-            .filter((item: any) => item.slug === slug)
-            .map((item: any) => ({
-              id: item.id,
-              slug: item.slug,
-              channel: item.channel_tag || "direct",
-              destination: item.destination_url,
-              clicks: item.clicks || 0,
-              telemetryCounts: [0, 0, 0, 0],
-              trustScore: item.trust_score ?? 100,
-            }));
-
-          if (serverChannels.length > 0) {
-            const merged = [...getChannelsForSlug(slug)];
-            for (const sc of serverChannels) {
-              const idx = merged.findIndex((c) => c.channel === sc.channel);
-              if (idx >= 0) {
-                // Preserve server UUID id so deletions persist properly (ANALYSIS_0002)
-                merged[idx] = {
-                  ...merged[idx],
-                  id: sc.id,
-                  destination: sc.destination,
-                  trustScore: sc.trustScore,
-                };
-              } else {
-                merged.push(sc);
-              }
-            }
-            setChannels(merged);
-          }
-        }
-      })
-      .catch(() => {});
-  }, [slug]);
-
-  const handleDelete = async (id: string) => {
-    const channelToDelete = channels.find((c) => c.id === id);
-    const res = deleteChannelForSlug(slug, id);
-    if (!res.success) {
-      alert(res.error || "Failed to delete channel.");
+  const load = useCallback(async () => {
+    if (!session) {
+      setRows([]);
+      setLoading(false);
       return;
     }
-    setChannels(getChannelsForSlug(slug));
-
-    const targetId = channelToDelete?.id || id;
-    if (targetId && !targetId.startsWith("ch-")) {
-      try {
-        await fetch(`/api/v1/links/${targetId}`, { method: "DELETE" });
-      } catch {
-        // Ignore network delete error
-      }
-    }
-  };
-
-  const handleOpenQr = async (channel: ChannelData) => {
-    setSelectedChannel(channel);
-    const targetUrl = formatVanityUrl(channel.slug, channel.channel);
+    setLoading(true);
+    setError(null);
     try {
-      const dataUrl = await QRCode.toDataURL(targetUrl, {
-        width: 180,
-        margin: 2,
-        color: {
-          dark: "#020617",
-          light: "#FFFFFF",
-        },
-      });
-      setQrDataUrl(dataUrl);
+      const res = await authFetch(`/api/v1/links?slug=${encodeURIComponent(slug)}&limit=100`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.error || `Unable to load /${slug} (${res.status})`);
+      setRows(json.data || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load link");
+    } finally {
+      setLoading(false);
+    }
+  }, [authFetch, session, slug]);
+
+  useEffect(() => {
+    if (!authLoading) void load();
+  }, [authLoading, load]);
+
+  const channels = useMemo(() => rows.map(toChannel), [rows]);
+  const directRow = rows.find((row) => (row.channel_tag || "direct") === "direct");
+  const canonicalRow = directRow || rows[0];
+  const campaignTrust = canonicalRow?.trust_score ?? 100;
+  const totalClicks = rows.reduce((sum, row) => sum + Number(row.clicks ?? row.total_clicks ?? 0), 0);
+
+  const openQr = async (channel: ChannelData) => {
+    setSelectedChannel(channel);
+    try {
+      const url = formatVanityUrl(channel.slug, channel.channel, "links.sunshade.icu");
+      setQrDataUrl(await QRCode.toDataURL(url, {
+        width: 260,
+        margin: 1,
+        color: { dark: "#f8fafc", light: "#020617" },
+      }));
     } catch {
       setQrDataUrl(null);
     }
-    setQrModalOpen(true);
   };
 
-  const handleOpenCreateModal = () => {
-    setNewChannelName("");
-    setNewDestination(`https://sunshade.icu/${slug}`);
-    setFormError(null);
-    setCreateModalOpen(true);
-  };
-
-  const handleCreateChannel = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-
-    const rawInput = newChannelName.trim();
-    if (!rawInput) {
-      setFormError("Channel identifier is required.");
-      return;
-    }
-
-    // Verify valid alphanumeric, dash, or underscore characters
-    const validPattern = /^[a-zA-Z0-9_-]+$/;
-    if (!validPattern.test(rawInput)) {
-      setFormError(
-        "Invalid identifier: only letters, numbers, hyphens (-), and underscores (_) are allowed."
-      );
-      return;
-    }
-
-    const cleanChannel = rawInput.toLowerCase();
-
-    // Check for duplicate channel
-    const duplicate = channels.some(
-      (c) => c.channel.toLowerCase() === cleanChannel
-    );
-    if (duplicate) {
-      setFormError(
-        `Channel "${cleanChannel}" already exists for this link. Choose a unique channel name.`
-      );
-      return;
-    }
-
-    const dest = newDestination.trim();
-    if (!dest) {
-      setFormError("Destination URL is required.");
-      return;
-    }
-
+  const createChannel = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setMutating(true);
+    setError(null);
     try {
-      const parsedUrl = new URL(dest);
-      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-        setFormError("Destination URL must use http:// or https://");
-        return;
-      }
-    } catch {
-      setFormError("Invalid destination URL. Please enter a valid URL.");
-      return;
+      const res = await authFetch("/api/v1/links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug,
+          title: canonicalRow?.title || slug,
+          destination_url: newDestination.trim() || canonicalRow?.destination_url,
+          channel_tag: newChannel.trim().toLowerCase(),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.error || `Create failed (${res.status})`);
+      setCreateOpen(false);
+      setNewChannel("");
+      setNewDestination("");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Create failed");
+    } finally {
+      setMutating(false);
     }
-
-    const newChannelItem: ChannelData = {
-      id: `ch-${Date.now()}`,
-      slug,
-      channel: cleanChannel,
-      destination: dest,
-      clicks: 0,
-      telemetryCounts: [0, 0, 0, 0],
-      trustScore: 100,
-    };
-
-    // Await server persistence before adding to local state (ANALYSIS_0004 & ANALYSIS_0002)
-    const syncRes = await syncChannelToServer(slug, newChannelItem);
-    if (!syncRes.success) {
-      setFormError(syncRes.error || "Failed to publish channel to server. Please try again.");
-      return;
-    }
-
-    if (syncRes.data?.id) {
-      newChannelItem.id = syncRes.data.id;
-    }
-
-    const result = addChannelForSlug(slug, newChannelItem);
-    if (!result.success) {
-      setFormError(result.error ?? "Failed to add channel.");
-      return;
-    }
-
-    setChannels(getChannelsForSlug(slug));
-    setCreateModalOpen(false);
   };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setMutating(true);
+    setError(null);
+    try {
+      const res = await authFetch(`/api/v1/links/${encodeURIComponent(deleteTarget.id)}`, { method: "DELETE" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.error || `Delete failed (${res.status})`);
+      setDeleteTarget(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  if (authLoading) {
+    return <main className="mx-auto max-w-4xl p-6"><Skeleton height={180} /></main>;
+  }
+
+  if (!session) {
+    return (
+      <main className="mx-auto flex min-h-[60vh] max-w-2xl flex-col items-center justify-center p-6 text-center">
+        <h1 className="text-2xl font-bold text-white">Sign in to view /{slug}</h1>
+        <p className="mt-3 text-sm text-slate-400">Link channels and telemetry are private workspace data.</p>
+        <Link href={`/login?next=/links/${encodeURIComponent(slug)}`} className="mt-6 rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-amber-400">
+          Sign in with SunShade
+        </Link>
+      </main>
+    );
+  }
 
   return (
-    <div className="flex flex-col min-h-[100dvh] bg-slate-950 text-slate-100 pb-[env(safe-area-inset-bottom,24px)]">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/80 backdrop-blur px-4 py-3.5 sm:px-6">
-        <div className="max-w-5xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/links"
-              className="text-xs font-mono text-slate-400 hover:text-slate-200 transition"
-            >
-              ← All Links
-            </Link>
-            <span className="text-slate-600">/</span>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-mono font-semibold text-amber-400">
-                links.sunshade.icu/{slug}
-              </h1>
-              <TrustBadge
-                score={avgTrustScore}
-                size="sm"
-                onClick={() => {
-                  setTrustChannel(channels[0] || null);
-                  setTrustDrawerOpen(true);
-                }}
-              />
-            </div>
-          </div>
-          <div className="text-xs text-slate-400 font-mono">
-            {channels.length} {channels.length === 1 ? "Channel" : "Channels"}
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-100">Distribution Channels</h2>
-            <p className="text-xs text-slate-400">
-              Tracked routing URLs with privacy sanitization and real-time telemetry.
-            </p>
-          </div>
-        </div>
-
-        {/* Channel Listing: Stacked cards on mobile (<640px), table row alignment on desktop */}
-        <div className="space-y-2.5">
-          {channels.map((channel) => (
-            <ChannelRow
-              key={channel.id}
-              data={channel}
-              onDelete={handleDelete}
-              onOpenQr={handleOpenQr}
-              onOpenTrust={handleOpenTrust}
-            />
-          ))}
-
-          {channels.length === 0 && (
-            <div className="p-8 text-center border border-dashed border-slate-800 rounded-lg text-slate-500 text-sm">
-              <p>No channels created yet for this slug.</p>
-              <button
-                type="button"
-                onClick={handleOpenCreateModal}
-                className="mt-3 px-3 py-1.5 text-xs font-mono text-amber-400 hover:text-amber-300 underline"
-              >
-                + Add your first channel
-              </button>
-            </div>
-          )}
-        </div>
-      </main>
-
-      {/* Docked Action Dock on Mobile / Sticky Toolbar */}
-      <div className="sticky bottom-0 z-20 border-t border-slate-800 bg-slate-950/95 backdrop-blur px-4 py-3 sm:px-6">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
-          <div className="text-xs text-slate-400 hidden sm:block">
-            Tap any row slug to copy verified shortlink.
-          </div>
-          <button
-            type="button"
-            onClick={handleOpenCreateModal}
-            className="w-full sm:w-auto px-4 py-2 text-xs font-medium rounded-md bg-amber-500 text-slate-950 hover:bg-amber-400 font-mono transition"
-          >
-            + Create New Channel
-          </button>
-        </div>
+    <main className="mx-auto min-h-[calc(100dvh-57px)] w-full max-w-4xl p-4 sm:p-6 pb-[env(safe-area-inset-bottom,24px)]">
+      <div className="flex items-center justify-between gap-3">
+        <Link href="/links" className="text-xs font-mono text-slate-400 hover:text-slate-100">← Back to links</Link>
+        <button type="button" onClick={() => setCreateOpen(true)} className="min-h-9 rounded-md bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400">
+          + Add Channel
+        </button>
       </div>
 
-      {/* Create Channel Modal */}
-      {createModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
-          onClick={() => setCreateModalOpen(false)}
-        >
-          <div
-            className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-md w-full space-y-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-between items-center">
-              <h3 className="font-semibold text-sm text-slate-100 font-mono">
-                Create New Channel for /{slug}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setCreateModalOpen(false)}
-                className="text-slate-400 hover:text-slate-200 text-sm"
-              >
-                ✕
+      {error && <div role="alert" className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{error}</div>}
+
+      {loading ? (
+        <div className="mt-6 space-y-3"><Skeleton height={96} /><Skeleton height={70} /><Skeleton height={70} /></div>
+      ) : rows.length === 0 ? (
+        <div className="mt-8 rounded-xl border border-dashed border-slate-800 p-8 text-center">
+          <h1 className="font-mono text-lg font-semibold text-slate-100">/{slug}</h1>
+          <p className="mt-2 text-sm text-slate-400">No server-backed channels exist for this campaign.</p>
+        </div>
+      ) : (
+        <>
+          <section className="mt-6 rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+              <div className="min-w-0">
+                <h1 className="font-mono text-xl font-semibold text-slate-100">/{slug}</h1>
+                <p className="mt-1 break-all font-mono text-xs text-slate-400">→ {canonicalRow?.destination_url}</p>
+                <p className="mt-2 text-xs text-slate-500">{rows.length} channel rows · {totalClicks} privacy-safe clicks</p>
+              </div>
+              <button type="button" onClick={() => canonicalRow && setTrustRow(canonicalRow)} className="shrink-0 text-left">
+                <TrustBadge score={campaignTrust} size="md" />
               </button>
             </div>
+          </section>
 
-            {formError && (
-              <div
-                role="alert"
-                className="p-3 text-xs rounded bg-rose-500/10 border border-rose-500/30 text-rose-300"
-              >
-                {formError}
-              </div>
-            )}
-
-            <form onSubmit={handleCreateChannel} noValidate className="space-y-4">
-              <div>
-                <label className="block text-xs font-mono text-slate-300 mb-1">
-                  Channel Identifier (e.g. bsky, linkedin, substack, qr)
-                </label>
-                <input
-                  type="text"
-                  value={newChannelName}
-                  onChange={(e) => {
-                    setNewChannelName(e.target.value);
-                    if (formError) setFormError(null);
+          <section className="mt-6 space-y-2">
+            <h2 className="text-xs font-mono uppercase tracking-wider text-slate-400">Live channel rows</h2>
+            {channels.map((channel) => {
+              const row = rows.find((item) => item.id === channel.id);
+              return (
+                <ChannelRow
+                  key={channel.id}
+                  data={channel}
+                  onDelete={(id) => {
+                    const target = channels.find((item) => item.id === id);
+                    if (target) setDeleteTarget(target);
                   }}
-                  placeholder="e.g. bsky"
-                  className="w-full px-3 py-2 text-xs font-mono rounded bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-500"
+                  onOpenQr={openQr}
+                  onOpenTrust={() => row && setTrustRow(row)}
                 />
-              </div>
-
-              <div>
-                <label className="block text-xs font-mono text-slate-300 mb-1">
-                  Destination URL
-                </label>
-                <input
-                  type="text"
-                  value={newDestination}
-                  onChange={(e) => {
-                    setNewDestination(e.target.value);
-                    if (formError) setFormError(null);
-                  }}
-                  placeholder="https://sunshade.icu/..."
-                  className="w-full px-3 py-2 text-xs font-mono rounded bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              <div className="flex gap-2 justify-end pt-2">
-                <button
-                  type="button"
-                  onClick={() => setCreateModalOpen(false)}
-                  className="px-3 py-1.5 text-xs rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 text-xs font-medium rounded bg-amber-500 text-slate-950 hover:bg-amber-400 font-mono transition"
-                >
-                  Add Channel
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+              );
+            })}
+          </section>
+        </>
       )}
 
-      {/* QR Modal */}
-      {qrModalOpen && selectedChannel && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
-          onClick={() => setQrModalOpen(false)}
-        >
-          <div
-            className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-sm w-full space-y-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-between items-center">
-              <h3 className="font-semibold text-sm text-slate-100 font-mono">
-                QR: /{selectedChannel.slug}/{selectedChannel.channel}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setQrModalOpen(false)}
-                className="text-slate-400 hover:text-slate-200 text-sm"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-4 bg-white rounded-lg flex flex-col items-center justify-center space-y-3">
-              {qrDataUrl ? (
-                <img
-                  src={qrDataUrl}
-                  alt={`Scannable QR code for ${formatVanityUrl(selectedChannel.slug, selectedChannel.channel)}`}
-                  width={180}
-                  height={180}
-                  className="w-44 h-44 rounded"
-                />
-              ) : (
-                <div className="w-44 h-44 flex items-center justify-center text-xs text-slate-500 font-mono">
-                  Generating secure QR...
-                </div>
-              )}
-              <span className="text-[11px] font-mono text-slate-700 break-all text-center max-w-[200px]">
-                {formatVanityUrl(selectedChannel.slug, selectedChannel.channel)}
-              </span>
-            </div>
-
-            <p className="text-xs text-slate-400 font-mono text-center">
-              Trust Score: {selectedChannel.trustScore ?? 100}/100
-            </p>
-
-            <button
-              type="button"
-              onClick={() => setQrModalOpen(false)}
-              className="w-full py-2 text-xs font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
-            >
-              Close
-            </button>
+      <Modal isOpen={createOpen} onClose={() => setCreateOpen(false)} title={`Add channel to /${slug}`} size="sm">
+        <form onSubmit={createChannel} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-mono text-slate-300">Channel tag</label>
+            <input required value={newChannel} onChange={(e) => setNewChannel(e.target.value)} placeholder="x, bsky, qr, newsletter" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
           </div>
+          <div>
+            <label className="mb-1 block text-xs font-mono text-slate-300">Destination override (optional)</label>
+            <input type="url" value={newDestination} onChange={(e) => setNewDestination(e.target.value)} placeholder={canonicalRow?.destination_url || "https://example.com"} className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setCreateOpen(false)} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
+            <button disabled={mutating} type="submit" className="rounded bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50">{mutating ? "Adding…" : "Add Channel"}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Delete channel?" size="sm">
+        <p className="text-sm leading-6 text-slate-400">Delete the <strong className="text-slate-200">{deleteTarget?.channel}</strong> channel for <strong className="text-slate-200">/{deleteTarget?.slug}</strong>? This cannot be undone.</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={() => setDeleteTarget(null)} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
+          <button type="button" disabled={mutating} onClick={confirmDelete} className="rounded bg-rose-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{mutating ? "Deleting…" : "Delete Channel"}</button>
         </div>
+      </Modal>
+
+      <Modal isOpen={!!selectedChannel} onClose={() => setSelectedChannel(null)} title="QR Code" size="sm">
+        {selectedChannel && (
+          <div className="text-center">
+            <p className="mb-4 break-all font-mono text-xs text-amber-300">{formatVanityUrl(selectedChannel.slug, selectedChannel.channel)}</p>
+            {qrDataUrl ? <img src={qrDataUrl} alt="QR code" className="mx-auto rounded-xl border border-slate-800" /> : <p className="text-sm text-slate-400">QR generation failed.</p>}
+          </div>
+        )}
+      </Modal>
+
+      {trustRow && (
+        <TrustDrawer
+          isOpen={!!trustRow}
+          onClose={() => setTrustRow(null)}
+          slug={trustRow.slug}
+          destinationUrl={trustRow.destination_url}
+          trustScore={trustRow.trust_score ?? 100}
+          flags={trustFlags(trustRow)}
+        />
       )}
-      {/* Trust Audit Drawer */}
-      <TrustDrawer
-        isOpen={trustDrawerOpen}
-        onClose={() => setTrustDrawerOpen(false)}
-        slug={slug}
-        destinationUrl={trustChannel?.destination || `https://sunshade.icu/${slug}`}
-        trustScore={trustChannel?.trustScore ?? avgTrustScore}
-      />
-    </div>
+    </main>
   );
 }

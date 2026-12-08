@@ -279,7 +279,7 @@ export default {
     }
 
     // 4. Reserved Dashboard & API Routes (Partition from shortlink resolver - BUG_0002)
-    if (isReservedDashboardRoute(pathname)) {
+    if (pathname === "/" || isReservedDashboardRoute(pathname)) {
       const dashboardOrigin =
         env.DASHBOARD_ORIGIN ||
         (hostname.startsWith("staging") || hostname.includes("-stag")

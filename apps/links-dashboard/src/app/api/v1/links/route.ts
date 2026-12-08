@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { authenticateRequest, AuthError } from "../../../../lib/authGuard";
 import { getServiceSupabase } from "../../../../lib/supabase";
+import { invalidateLinkKvCache } from "../../../../lib/cacheInvalidation";
 
 const CreateLinkSchema = z.object({
   slug: z
@@ -27,6 +28,17 @@ const CreateLinkSchema = z.object({
   is_active: z.boolean().default(true),
 });
 
+function normalizeOverviewRow(row: any) {
+  return {
+    ...row,
+    id: row.id || row.link_id,
+    clicks: Number(row.total_clicks ?? row.clicks ?? 0),
+    clicks_24h: Number(row.clicks_24h ?? 0),
+    clicks_7d: Number(row.clicks_7d ?? 0),
+    clicks_30d: Number(row.clicks_30d ?? 0),
+  };
+}
+
 export async function GET(request: NextRequest) {
   try {
     const auth = await authenticateRequest(request);
@@ -35,19 +47,22 @@ export async function GET(request: NextRequest) {
     const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "50", 10), 1), 100);
     const offset = Math.max(parseInt(url.searchParams.get("offset") || "0", 10), 0);
     const search = url.searchParams.get("search");
+    const exactSlug = url.searchParams.get("slug");
     const channel = url.searchParams.get("channel");
     const isActiveParam = url.searchParams.get("is_active");
 
     const supabase = getServiceSupabase();
     let query = supabase
       .schema("links" as any)
-      .from("short_links")
+      .from("v_link_overview")
       .select("*", { count: "exact" })
       .eq("tenant_id", auth.tenantId)
       .order("created_at", { ascending: false })
       .range(offset, offset + limit - 1);
 
-    if (search) {
+    if (exactSlug) {
+      query = query.eq("slug", exactSlug);
+    } else if (search) {
       query = query.or(`slug.ilike.%${search}%,title.ilike.%${search}%,destination_url.ilike.%${search}%`);
     }
 
@@ -67,7 +82,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: data || [],
+      data: (data || []).map(normalizeOverviewRow),
       pagination: {
         total: count || 0,
         limit,
@@ -139,7 +154,7 @@ export async function POST(request: NextRequest) {
       slug: payload.slug,
       destination_url: payload.destination_url,
       title: payload.title || payload.slug,
-      channel_tag: payload.channel_tag,
+      channel_tag: channelTag,
       click_limit: payload.click_limit ?? null,
       expires_at: payload.expires_at ?? null,
       is_active: payload.is_active,
@@ -162,6 +177,66 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json({ success: true, data: created }, { status: 201 });
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return NextResponse.json({ success: false, error: err.message, code: err.code }, { status: err.status });
+    }
+    return NextResponse.json({ success: false, error: "Internal Server Error" }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const auth = await authenticateRequest(request);
+    if (auth.role !== "admin" && auth.role !== "service_role") {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: insufficient permissions to delete links" },
+        { status: 403 }
+      );
+    }
+
+    const slug = new URL(request.url).searchParams.get("slug");
+    if (!slug) {
+      return NextResponse.json({ success: false, error: "Missing required slug parameter" }, { status: 400 });
+    }
+
+    const supabase = getServiceSupabase();
+    const { data: rows, error: lookupError } = await supabase
+      .schema("links" as any)
+      .from("short_links")
+      .select("id, slug, channel_tag")
+      .eq("slug", slug)
+      .eq("tenant_id", auth.tenantId);
+
+    if (lookupError) {
+      return NextResponse.json({ success: false, error: lookupError.message }, { status: 500 });
+    }
+    if (!rows || rows.length === 0) {
+      return NextResponse.json({ success: false, error: "Link campaign not found" }, { status: 404 });
+    }
+
+    const { error } = await supabase
+      .schema("links" as any)
+      .from("short_links")
+      .delete()
+      .eq("slug", slug)
+      .eq("tenant_id", auth.tenantId);
+
+    if (error) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    }
+
+    await Promise.all(
+      rows.map((row: any) =>
+        invalidateLinkKvCache({
+          slug: row.slug,
+          channelTag: row.channel_tag,
+          tenantId: auth.tenantId,
+        })
+      )
+    );
+
+    return NextResponse.json({ success: true, deleted: rows.length });
   } catch (err: unknown) {
     if (err instanceof AuthError) {
       return NextResponse.json({ success: false, error: err.message, code: err.code }, { status: err.status });
