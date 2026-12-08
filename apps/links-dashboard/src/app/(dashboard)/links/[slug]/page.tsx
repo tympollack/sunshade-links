@@ -11,6 +11,7 @@ import { TrustBadge } from "@/components/trust/TrustBadge";
 import { TrustDrawer } from "@/components/trust/TrustDrawer";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { fetchAllLinkRows } from "@/lib/linkRowsClient";
+import { PRODUCTION_LINKS_DOMAIN, resolveLinksDomain } from "@/lib/linksDomain";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -61,6 +62,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
   const [mutating, setMutating] = useState(false);
   const [newChannel, setNewChannel] = useState("");
   const [newDestination, setNewDestination] = useState("");
+  const [linksDomain, setLinksDomain] = useState(PRODUCTION_LINKS_DOMAIN);
 
   const load = useCallback(async () => {
     if (!session) {
@@ -80,6 +82,10 @@ export default function LinkChannelsPage({ params }: PageProps) {
   }, [authFetch, session, slug]);
 
   useEffect(() => {
+    setLinksDomain(resolveLinksDomain(window.location.hostname));
+  }, []);
+
+  useEffect(() => {
     if (!authLoading) void load();
   }, [authLoading, load]);
 
@@ -96,7 +102,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
   const openQr = async (channel: ChannelData) => {
     setSelectedChannel(channel);
     try {
-      const url = formatVanityUrl(channel.slug, channel.channel, "links.sunshade.icu");
+      const url = formatVanityUrl(channel.slug, channel.channel, linksDomain);
       setQrDataUrl(await QRCode.toDataURL(url, {
         width: 260,
         margin: 1,
@@ -209,6 +215,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
                 <ChannelRow
                   key={channel.id}
                   data={channel}
+                  domain={linksDomain}
                   onDelete={(id) => {
                     const target = channels.find((item) => item.id === id);
                     if (target) setDeleteTarget(target);
@@ -250,7 +257,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
       <Modal isOpen={!!selectedChannel} onClose={closeQrModal} title="QR Code" size="sm">
         {selectedChannel && (
           <div className="text-center">
-            <p className="mb-4 break-all font-mono text-xs text-amber-300">{formatVanityUrl(selectedChannel.slug, selectedChannel.channel)}</p>
+            <p className="mb-4 break-all font-mono text-xs text-amber-300">{formatVanityUrl(selectedChannel.slug, selectedChannel.channel, linksDomain)}</p>
             {qrDataUrl ? <img src={qrDataUrl} alt="QR code" className="mx-auto rounded-xl border border-slate-800" /> : <p className="text-sm text-slate-400">QR generation failed.</p>}
           </div>
         )}
@@ -264,6 +271,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
           destinationUrl={trustRow.destination_url}
           trustScore={trustRow.trust_score ?? 100}
           flags={trustFlags(trustRow)}
+          domain={linksDomain}
         />
       )}
     </main>

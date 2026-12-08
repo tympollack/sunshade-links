@@ -16,6 +16,7 @@ export interface TrustDrawerProps {
     ecosystemReputation: number;
   };
   flags?: string[];
+  domain?: string;
 }
 
 export function TrustDrawer({
@@ -31,6 +32,7 @@ export function TrustDrawer({
     ecosystemReputation: Math.round(trustScore * 0.2),
   },
   flags = [],
+  domain = "links.sunshade.icu",
 }: TrustDrawerProps) {
   if (!isOpen) return null;
 
@@ -173,7 +175,7 @@ export function TrustDrawer({
         <div className="pt-6 border-t border-slate-800 space-y-2">
           {isDegraded && (
             <a
-              href={`https://links.sunshade.icu/${slug}`}
+              href={`https://${domain}/${slug}`}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl border border-red-500/40 bg-red-500/10 text-xs font-semibold text-red-400 hover:bg-red-500/20 transition"
