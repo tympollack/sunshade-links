@@ -289,10 +289,37 @@ export default {
           : "https://sunshade-links.pages.dev");
       const originUrl = new URL(request.url);
       const target = new URL(dashboardOrigin);
+      const originalUrl = new URL(request.url);
       originUrl.protocol = target.protocol;
       originUrl.host = target.host;
       originUrl.port = target.port;
-      return fetch(new Request(originUrl.toString(), request));
+
+      // Preserve the public vanity host for dashboard auth decisions. Without
+      // this, Pages sees only its own host and cannot use the shared SunShade
+      // cookie-domain SSO return path.
+      const proxyHeaders = new Headers(request.headers);
+      proxyHeaders.delete("x-forwarded-host");
+      proxyHeaders.delete("x-forwarded-proto");
+      proxyHeaders.delete("x-links-original-host");
+      proxyHeaders.delete("x-links-original-proto");
+      const isPlatformHost = hostname === "sunshade.icu" || hostname.endsWith(".sunshade.icu");
+      if (isPlatformHost) {
+        proxyHeaders.set("x-forwarded-host", originalUrl.host);
+        proxyHeaders.set("x-forwarded-proto", originalUrl.protocol.replace(":", ""));
+        proxyHeaders.set("x-links-original-host", originalUrl.host);
+        proxyHeaders.set("x-links-original-proto", originalUrl.protocol.replace(":", ""));
+      }
+      const proxyBody =
+        request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
+
+      return fetch(
+        new Request(originUrl.toString(), {
+          method: request.method,
+          headers: proxyHeaders,
+          body: proxyBody,
+          redirect: "manual",
+        })
+      );
     }
 
     // 5. Rate Limiting Check

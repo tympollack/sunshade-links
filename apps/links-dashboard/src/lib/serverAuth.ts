@@ -5,6 +5,10 @@ function requiredEnv(name: string): string {
   return process.env[name] || '';
 }
 
+function isSunShadeHost(host: string): boolean {
+  return host === 'sunshade.icu' || host.endsWith('.sunshade.icu');
+}
+
 function isLocalHost(host: string): boolean {
   return host.includes('localhost') || host.includes('127.0.0.1');
 }
@@ -12,8 +16,10 @@ function isLocalHost(host: string): boolean {
 export async function createAuthServerClient() {
   const cookieStore = await cookies();
   const headersList = await headers();
-  const host = headersList.get('x-forwarded-host') || headersList.get('host') || '';
-  const isSunShadeDomain = host === 'sunshade.icu' || host.endsWith('.sunshade.icu');
+  const requestHost = headersList.get('host') || '';
+  const forwardedHost = headersList.get('x-links-original-host') || headersList.get('x-forwarded-host') || '';
+  const host = forwardedHost && isSunShadeHost(forwardedHost) ? forwardedHost : requestHost;
+  const isSunShadeDomain = isSunShadeHost(host);
   const secure = process.env.NODE_ENV === 'production' && !isLocalHost(host);
 
   return createServerClient(

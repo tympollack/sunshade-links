@@ -385,13 +385,51 @@ describe("Worker Fetch Handler", () => {
       expect(fetchSpy).toHaveBeenCalledWith(
         expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/links" })
       );
+      const proxiedRequest = fetchSpy.mock.calls[0][0] as Request;
+      expect(proxiedRequest.headers.get("x-forwarded-host")).toBe("links.sunshade.icu");
+      expect(proxiedRequest.headers.get("x-forwarded-proto")).toBe("https");
+      expect(proxiedRequest.headers.get("x-links-original-host")).toBe("links.sunshade.icu");
+      expect(proxiedRequest.headers.get("x-links-original-proto")).toBe("https");
       expect(mockEnv.LINKS_KV.get).not.toHaveBeenCalled();
 
-      const req2 = new Request("https://links.sunshade.icu/api/v1/links");
+      const req2 = new Request("https://links.sunshade.icu/api/v1/links", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ slug: "proxy-body-check" }),
+      });
       await worker.fetch(req2, mockEnv, mockCtx);
       expect(fetchSpy).toHaveBeenCalledWith(
         expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/api/v1/links" })
       );
+      const proxiedPost = fetchSpy.mock.calls[1][0] as Request;
+      expect(proxiedPost.method).toBe("POST");
+      expect(await proxiedPost.text()).toBe(JSON.stringify({ slug: "proxy-body-check" }));
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+
+  it("does not forward custom-domain hosts as trusted SSO origins", async () => {
+    mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response("Dashboard HTML", { status: 200 }));
+    global.fetch = fetchSpy;
+
+    try {
+      (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
+        hostname: "go.example.com",
+        tenant_id: "ten_custom",
+        is_active: true,
+        ssl_status: "active",
+      });
+      const req = new Request("https://go.example.com/login", {
+        headers: { "x-links-original-host": "attacker.example" },
+      });
+      await worker.fetch(req, mockEnv, mockCtx);
+      const proxiedRequest = fetchSpy.mock.calls[0][0] as Request;
+      expect(proxiedRequest.headers.get("x-links-original-host")).toBeNull();
+      expect(proxiedRequest.headers.get("x-forwarded-host")).toBeNull();
     } finally {
       global.fetch = originalFetch;
     }
