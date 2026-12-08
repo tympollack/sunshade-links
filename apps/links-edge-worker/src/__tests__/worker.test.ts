@@ -410,6 +410,24 @@ describe("Worker Fetch Handler", () => {
   });
 
 
+
+  it("proxies /api/health to the standardized dashboard health endpoint", async () => {
+    mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "healthy" }), { status: 200 }));
+    global.fetch = fetchSpy;
+
+    try {
+      const res = await worker.fetch(new Request("https://links.sunshade.icu/api/health"), mockEnv, mockCtx);
+      expect(res.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/api/health" })
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
   it("does not forward custom-domain hosts as trusted SSO origins", async () => {
     mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
     const originalFetch = global.fetch;
