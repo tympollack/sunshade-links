@@ -28,6 +28,7 @@ export interface CachedLinkRecord {
   expires_at?: string | null;
   click_limit?: number | null;
   password_hash?: string | null;
+  is_password_protected?: boolean;
   channel_tag?: string;
   trust_score?: number;
   trust_flags?: Record<string, unknown>;
@@ -344,7 +345,7 @@ export default {
       try {
         let queryUrl = `${env.SUPABASE_URL}/rest/v1/short_links?slug=eq.${encodeURIComponent(
           slug
-        )}&is_active=eq.true&select=id,tenant_id,slug,destination_url,is_active,expires_at,click_limit,password_hash,channel_tag,trust_score,trust_flags&limit=1`;
+        )}&is_active=eq.true&select=id,tenant_id,slug,destination_url,is_active,expires_at,click_limit,is_password_protected,channel_tag,trust_score,trust_flags&limit=1`;
 
         if (customDomain) {
           queryUrl += `&tenant_id=eq.${encodeURIComponent(customDomain.tenant_id)}`;
@@ -380,6 +381,34 @@ export default {
       } catch {
         // Ignore DB query error; will fall through to 404
       }
+    }
+
+    if (linkRecord?.is_password_protected && !linkRecord.password_hash && env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const secretRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/short_link_secrets?link_id=eq.${encodeURIComponent(linkRecord.id)}&select=password_hash&limit=1`,
+          {
+            headers: {
+              apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+              Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+              "Accept-Profile": "links",
+            },
+          }
+        );
+        if (secretRes.ok) {
+          const secretRows = (await secretRes.json()) as Array<{ password_hash?: string }>;
+          linkRecord.password_hash = secretRows?.[0]?.password_hash || null;
+        }
+      } catch {
+        linkRecord.password_hash = null;
+      }
+    }
+
+    if (linkRecord?.is_password_protected && !linkRecord.password_hash) {
+      return new Response("Link password configuration unavailable", {
+        status: 500,
+        headers: { "Content-Type": "text/plain" },
+      });
     }
 
     // Double-check custom domain isolation

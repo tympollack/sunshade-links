@@ -5,6 +5,7 @@ import * as supabaseModule from "../lib/supabase";
 describe("Health Check API Endpoint", () => {
   it("returns healthy status (200) when dependencies are reachable", async () => {
     const mockQueryBuilder = {
+      schema: vi.fn().mockReturnThis(),
       from: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(),
       limit: vi.fn().mockResolvedValue({ data: [{ id: "1" }], error: null }),

@@ -1,3 +1,5 @@
+export const runtime = "edge";
+
 import { NextRequest, NextResponse } from "next/server";
 import { getBioProfile, saveBioProfile, BioProfile } from "@/lib/bioStore";
 import * as authGuard from "@/lib/authGuard";

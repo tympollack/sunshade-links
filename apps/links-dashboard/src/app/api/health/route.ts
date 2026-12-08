@@ -1,3 +1,5 @@
+export const runtime = "edge";
+
 import { NextResponse } from "next/server";
 import { getServiceSupabase } from "../../../lib/supabase";
 
@@ -12,7 +14,7 @@ export async function GET() {
 
   try {
     const supabase = getServiceSupabase();
-    const { error } = await supabase.from("short_links").select("id").limit(1);
+    const { error } = await supabase.schema("links" as any).from("short_links").select("id").limit(1);
     if (error && error.code !== "PGRST116" && !error.message.includes("relation")) {
       // In tests or mock supabase, ignore missing mock tables if connection responded
       checks.database = "degraded";

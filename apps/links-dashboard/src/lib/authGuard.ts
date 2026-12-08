@@ -34,6 +34,13 @@ export function timingSafeCompare(a: string, b: string): boolean {
   return result === 0;
 }
 
+async function hashApiKey(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 /**
  * Verifies Bearer token or cookie from request headers
  */
@@ -83,7 +90,7 @@ export async function authenticateRequest(request: Request): Promise<AuthContext
  * Verifies live/test tenant API keys timing-safely
  */
 async function verifyApiKey(apiKey: string): Promise<AuthContext> {
-  const masterKey = process.env.SUNSHADE_API_KEY || process.env.LINKS_API_KEY;
+  const masterKey = process.env.MASTER_API_KEY || process.env.SUNSHADE_API_KEY || process.env.LINKS_API_KEY;
   if (masterKey && timingSafeCompare(apiKey, masterKey)) {
     return {
       tenantId: "ten_master",
@@ -96,11 +103,12 @@ async function verifyApiKey(apiKey: string): Promise<AuthContext> {
   // Query Supabase for matching tenant API key
   try {
     const supabase = getServiceSupabase();
+    const apiKeyHash = await hashApiKey(apiKey);
     const { data: tenant, error } = await supabase
       .schema("tracker" as any)
       .from("tenants")
       .select("id, slug, role")
-      .eq("api_key", apiKey)
+      .eq("api_key_hash", apiKeyHash)
       .single();
 
     if (!error && tenant) {
