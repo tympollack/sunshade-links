@@ -2,7 +2,16 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { supabase } from '@digitalcanopy/supabase';
+type BrowserSupabaseClient = typeof import('@digitalcanopy/supabase').supabase;
+
+let browserSupabase: BrowserSupabaseClient | null = null;
+
+async function getBrowserSupabase(): Promise<BrowserSupabaseClient> {
+  if (!browserSupabase) {
+    browserSupabase = (await import('@digitalcanopy/supabase')).supabase;
+  }
+  return browserSupabase;
+}
 
 interface AuthContextValue {
   session: Session | null;
@@ -19,29 +28,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
-      setSession(data.session ?? null);
-      setLoading(false);
+    let cleanup: (() => void) | undefined;
+
+    getBrowserSupabase().then((supabase) => {
+      supabase.auth.getSession().then(({ data }) => {
+        if (!mounted) return;
+        setSession(data.session ?? null);
+        setLoading(false);
+      });
+      const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+        setSession(nextSession);
+        setLoading(false);
+      });
+      cleanup = () => listener.subscription.unsubscribe();
+      if (!mounted) cleanup();
     });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      setLoading(false);
-    });
+
     return () => {
       mounted = false;
-      listener.subscription.unsubscribe();
+      cleanup?.();
     };
   }, []);
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
+    await (await getBrowserSupabase()).auth.signOut();
     setSession(null);
   }, []);
 
   const authFetch = useCallback(
     async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const { data } = await supabase.auth.getSession();
+      const { data } = await (await getBrowserSupabase()).auth.getSession();
       const token = data.session?.access_token;
       const headers = new Headers(init.headers || {});
       if (token) headers.set('Authorization', `Bearer ${token}`);
