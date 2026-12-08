@@ -6,7 +6,7 @@
  * - KV Namespaces (LINKS_KV, LINKS_KV_STAGING)
  * - Cloudflare Queues (links-telemetry-queue, links-telemetry-queue-staging, links-telemetry-queue-prod)
  * - Cloudflare Pages project (sunshade-links) for internal dashboard origin
- * - Worker custom domain attachments (links.sunshade.icu & links-stag.sunshade.icu)
+ * - Worker custom domain attachments (links.sunshade.icu, links-stag.sunshade.icu & staging-links.sunshade.icu)
  * - Removes any conflicting Pages custom domains or stale CNAMEs so Worker custom domains bind cleanly
  *
  * Required environment variables:
@@ -23,6 +23,7 @@ const WORKER_SERVICE_PROD = 'sunshade-links';
 const WORKER_SERVICE_STAG = 'sunshade-links-stag';
 const PRODUCTION_DOMAIN = 'links.sunshade.icu';
 const STAGING_DOMAIN = 'links-stag.sunshade.icu';
+const LEGACY_STAGING_DOMAIN = 'staging-links.sunshade.icu';
 const ROOT_ZONE = 'sunshade.icu';
 
 const apiToken = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
@@ -292,12 +293,15 @@ async function main() {
   // (Worker custom domains manage their own DNS; Pages CNAMEs must be detached so they don't hijack traffic)
   await detachPagesDomainIfPresent(PAGES_PROJECT_NAME, PRODUCTION_DOMAIN);
   await detachPagesDomainIfPresent(PAGES_PROJECT_NAME, STAGING_DOMAIN);
+  await detachPagesDomainIfPresent(PAGES_PROJECT_NAME, LEGACY_STAGING_DOMAIN);
   await removeCnameIfPresent(zoneId, PRODUCTION_DOMAIN);
   await removeCnameIfPresent(zoneId, STAGING_DOMAIN);
+  await removeCnameIfPresent(zoneId, LEGACY_STAGING_DOMAIN);
 
-  // 7. Worker Custom Domains (links.sunshade.icu & links-stag.sunshade.icu belong to the Edge Worker)
+  // 7. Worker Custom Domains (links.sunshade.icu, links-stag.sunshade.icu & staging-links.sunshade.icu belong to the Edge Worker)
   await ensureWorkerDomain(PRODUCTION_DOMAIN, WORKER_SERVICE_PROD, 'production', zoneId);
   await ensureWorkerDomain(STAGING_DOMAIN, WORKER_SERVICE_STAG, 'staging', zoneId);
+  await ensureWorkerDomain(LEGACY_STAGING_DOMAIN, WORKER_SERVICE_STAG, 'staging', zoneId);
 
   console.log('[cf:provision] SunShade Links Cloudflare infrastructure successfully provisioned.');
 }

@@ -31,7 +31,7 @@ name = "sunshade-links-stag"
 
 routes = [
   { pattern = "links-stag.sunshade.icu", custom_domain = true },
-  { pattern = "staging-links.sunshade.icu/*", zone_name = "sunshade.icu" }
+  { pattern = "staging-links.sunshade.icu", custom_domain = true }
 ]
 
 kv_namespaces = [

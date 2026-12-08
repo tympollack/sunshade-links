@@ -5,15 +5,13 @@ describe("provision-links-dns", () => {
   it("generates correct DNS records, page rules, and strict SSL settings", () => {
     const plan = buildDnsProvisionPlan("sunshade-links-edge.workers.dev");
 
-    // Apex & CNAME records
-    expect(plan.dnsRecords).toHaveLength(3);
-    const apex = plan.dnsRecords.find((r) => r.name === "links.sunshade.icu");
-    expect(apex).toBeDefined();
-    expect(apex?.type).toBe("CNAME");
-    expect(apex?.content).toBe("sunshade-links-edge.workers.dev");
-    expect(apex?.proxied).toBe(true);
+    expect(plan.dnsRecords).toHaveLength(1);
+    expect(plan.dnsRecords.some((r) => r.name === "links.sunshade.icu")).toBe(false);
+    expect(plan.dnsRecords.some((r) => r.name === "staging-links.sunshade.icu")).toBe(false);
 
     const fallbackCname = plan.dnsRecords.find((r) => r.name === "cname.links.sunshade.icu");
+    expect(fallbackCname?.type).toBe("CNAME");
+    expect(fallbackCname?.content).toBe("sunshade-links-edge.workers.dev");
     expect(fallbackCname?.proxied).toBe(true);
 
     // Page rule proxying pymenergy.com/links* -> links.sunshade.icu/*
