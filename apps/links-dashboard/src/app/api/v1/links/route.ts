@@ -134,22 +134,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const insertPayload: Record<string, unknown> = {
+      tenant_id: auth.tenantId,
+      slug: payload.slug,
+      destination_url: payload.destination_url,
+      title: payload.title || payload.slug,
+      channel_tag: payload.channel_tag,
+      click_limit: payload.click_limit ?? null,
+      expires_at: payload.expires_at ?? null,
+      is_active: payload.is_active,
+      trust_score: 100,
+      trust_flags: {},
+    };
+    if (payload.description) {
+      insertPayload.description = payload.description;
+    }
+
     const { data: created, error } = await supabase
       .schema("links" as any)
       .from("short_links")
-      .insert({
-        tenant_id: auth.tenantId,
-        slug: payload.slug,
-        destination_url: payload.destination_url,
-        title: payload.title || payload.slug,
-        description: payload.description || null,
-        channel_tag: payload.channel_tag,
-        click_limit: payload.click_limit ?? null,
-        expires_at: payload.expires_at ?? null,
-        is_active: payload.is_active,
-        trust_score: 100,
-        trust_flags: {},
-      })
+      .insert(insertPayload)
       .select()
       .single();
 
