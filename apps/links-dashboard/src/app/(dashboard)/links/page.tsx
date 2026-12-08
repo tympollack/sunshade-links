@@ -89,6 +89,9 @@ export default function LinksListingPage() {
 
   const campaigns = useMemo(() => groupCampaigns(rows), [rows]);
 
+  const closeCreateModal = useCallback(() => setCreateOpen(false), []);
+  const closeDeleteModal = useCallback(() => setDeleteCampaign(null), []);
+
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
     setMutating(true);
@@ -194,7 +197,7 @@ export default function LinksListingPage() {
         )}
       </div>
 
-      <Modal isOpen={createOpen} onClose={() => setCreateOpen(false)} title="Create New Link" size="sm">
+      <Modal isOpen={createOpen} onClose={closeCreateModal} title="Create New Link" size="sm">
         <form onSubmit={handleCreate} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-mono text-slate-300">Title</label>
@@ -205,16 +208,16 @@ export default function LinksListingPage() {
             <input required type="url" value={destination} onChange={(e) => setDestination(e.target.value)} placeholder="https://sunshade.icu/launch" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
+            <button type="button" onClick={closeCreateModal} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
             <button disabled={mutating} type="submit" className="rounded bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50">{mutating ? "Creating…" : "Create Link"}</button>
           </div>
         </form>
       </Modal>
 
-      <Modal isOpen={!!deleteCampaign} onClose={() => setDeleteCampaign(null)} title="Delete link campaign?" size="sm">
+      <Modal isOpen={!!deleteCampaign} onClose={closeDeleteModal} title="Delete link campaign?" size="sm">
         <p className="text-sm leading-6 text-slate-400">This will delete <strong className="text-slate-200">/{deleteCampaign?.slug}</strong> and all {deleteCampaign?.channelCount} channel rows. This cannot be undone.</p>
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={() => setDeleteCampaign(null)} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
+          <button type="button" onClick={closeDeleteModal} className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-300">Cancel</button>
           <button type="button" disabled={mutating} onClick={confirmDelete} className="rounded bg-rose-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{mutating ? "Deleting…" : "Delete Campaign"}</button>
         </div>
       </Modal>
