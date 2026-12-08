@@ -206,8 +206,10 @@ export default {
     const pathname = url.pathname;
     const hostname = url.hostname.toLowerCase();
 
-    // 1. Health Probe & Cache Purge Endpoint (BUG_0006)
-    if (pathname === "/_health" || pathname === "/api/health") {
+    // 1. Worker-internal Health Probe & Cache Purge Endpoint (BUG_0006)
+    // /api/health belongs to the dashboard's standardized ecosystem health
+    // contract and is proxied with the other API routes below.
+    if (pathname === "/_health") {
       return handleWorkerHealthCheck(env, WORKER_START_TIME);
     }
 
