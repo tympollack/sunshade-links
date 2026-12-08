@@ -41,6 +41,73 @@ async function hashApiKey(value: string): Promise<string> {
     .join("");
 }
 
+function parseCookieHeader(cookieHeader: string): Array<{ name: string; value: string }> {
+  return cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const eq = part.indexOf("=");
+      const name = eq >= 0 ? part.slice(0, eq) : part;
+      const rawValue = eq >= 0 ? part.slice(eq + 1) : "";
+      try {
+        return { name, value: decodeURIComponent(rawValue) };
+      } catch {
+        return { name, value: rawValue };
+      }
+    });
+}
+
+function extractSupabaseAccessToken(cookieHeader: string): string | null {
+  const cookies = parseCookieHeader(cookieHeader);
+  const authCookies = new Map<string, string>();
+
+  for (const cookie of cookies) {
+    const match = cookie.name.match(/^(sb-[a-z0-9-]+-auth-token)(?:\.(\d+))?$/i);
+    if (!match) continue;
+    const baseName = match[1];
+    const chunkIndex = match[2] ?? "";
+    authCookies.set(`${baseName}:${chunkIndex}`, cookie.value);
+  }
+
+  const baseNames = Array.from(new Set(Array.from(authCookies.keys()).map((key) => key.split(":")[0])));
+  for (const baseName of baseNames) {
+    const chunks: string[] = [];
+    const whole = authCookies.get(`${baseName}:`);
+    if (whole) {
+      chunks.push(whole);
+    } else {
+      for (let index = 0; ; index += 1) {
+        const chunk = authCookies.get(`${baseName}:${index}`);
+        if (chunk === undefined) break;
+        chunks.push(chunk);
+      }
+    }
+
+    const value = chunks.join("");
+    if (!value) continue;
+
+    if (value.split(".").length === 3) {
+      return value;
+    }
+
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (Array.isArray(parsed) && typeof parsed[0] === "string") {
+        return parsed[0];
+      }
+      if (parsed && typeof parsed === "object") {
+        const token = (parsed as { access_token?: unknown }).access_token;
+        if (typeof token === "string") return token;
+      }
+    } catch {
+      // Continue through auth failure path below.
+    }
+  }
+
+  return null;
+}
+
 /**
  * Verifies Bearer token or cookie from request headers
  */
@@ -52,9 +119,9 @@ export async function authenticateRequest(request: Request): Promise<AuthContext
   if (!authHeader) {
     // Check for cookie token in browser context
     const cookieHeader = request.headers.get("cookie") || "";
-    const match = cookieHeader.match(/sb-[a-z0-9_-]+-auth-token=([^;]+)/i) || cookieHeader.match(/sb-access-token=([^;]+)/i);
-    if (match && match[1]) {
-      return verifyJwtToken(decodeURIComponent(match[1]));
+    const accessToken = extractSupabaseAccessToken(cookieHeader);
+    if (accessToken) {
+      return verifyJwtToken(accessToken);
     }
 
     throw new AuthError("Missing Authorization header or session cookie", 401, "MISSING_CREDENTIALS");
@@ -144,19 +211,32 @@ async function verifyJwtToken(token: string): Promise<AuthContext> {
     const { data, error } = await supabase.auth.getUser(token);
 
     if (error || !data.user) {
-      throw new AuthError(error?.message || "Invalid or expired JWT token", 401, "INVALID_TOKEN");
+      throw new AuthError("Your session is invalid or expired. Please sign in again.", 401, "INVALID_TOKEN");
     }
 
-    const tenantId =
-      (data.user.app_metadata?.tenant_id as string) ||
-      data.user.id;
+    let tenantId = data.user.app_metadata?.tenant_id as string | undefined;
+    let workspaceRole = data.user.app_metadata?.role as string | undefined;
 
-    const role = (data.user.app_metadata?.role as "admin" | "member") || "member";
+    if (!tenantId) {
+      try {
+        const memberships = await supabase
+          .schema("tracker" as any)
+          .from("tenant_members")
+          .select("tenant_id, role")
+          .eq("user_id", data.user.id);
+        const rows = Array.isArray(memberships.data) ? memberships.data : [];
+        const preferred = rows.find((row: any) => row.role === "owner") || rows.find((row: any) => row.role === "admin") || rows[0];
+        tenantId = preferred?.tenant_id;
+        workspaceRole = preferred?.role || workspaceRole;
+      } catch {
+        // Fall through to the legacy subject-derived tenant below.
+      }
+    }
 
     return {
-      tenantId,
+      tenantId: tenantId || data.user.id,
       userId: data.user.id,
-      role,
+      role: workspaceRole === "owner" || workspaceRole === "admin" ? "admin" : "member",
       authType: "jwt",
     };
   } catch (err: unknown) {

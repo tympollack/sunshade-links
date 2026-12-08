@@ -353,11 +353,22 @@ describe("Worker Fetch Handler", () => {
     expect(res3.status).toBe(403);
   });
 
-  it("redirects the platform root to the dashboard", async () => {
+  it("proxies the platform root to the public product home", async () => {
+    mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response("Public home HTML", { status: 200 }));
+    global.fetch = fetchSpy;
 
-    const res = await worker.fetch(new Request("https://links.sunshade.icu/"), mockEnv, mockCtx);
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("https://links.sunshade.icu/links");
+    try {
+      const res = await worker.fetch(new Request("https://links.sunshade.icu/"), mockEnv, mockCtx);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe("Public home HTML");
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/" })
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 
   it("reserves dashboard routes and forwards to DASHBOARD_ORIGIN (BUG_0002)", async () => {

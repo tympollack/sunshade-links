@@ -10,7 +10,7 @@ export interface ChannelData {
   channel: string;
   destination: string;
   clicks: number;
-  telemetryCounts: number[];
+  telemetryCounts?: number[];
   trustScore?: number;
   qrPayload?: string;
 }
@@ -99,12 +99,14 @@ export function ChannelRow({
       <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
         {/* Micro sparkline with authoritative total clicks */}
         <div className="flex items-center gap-2">
-          <InlineSparkline
-            data={data.telemetryCounts}
-            totalCount={data.clicks}
-            width={64}
-            height={18}
-          />
+          {data.telemetryCounts && data.telemetryCounts.length > 0 && (
+            <InlineSparkline
+              data={data.telemetryCounts}
+              totalCount={data.clicks}
+              width={64}
+              height={18}
+            />
+          )}
           <span className="text-xs font-mono text-slate-400 min-w-10 text-right">
             {data.clicks} clicks
           </span>

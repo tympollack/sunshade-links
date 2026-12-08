@@ -126,6 +126,8 @@ export function isReservedDashboardRoute(pathname: string): boolean {
   return (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api") ||
+    pathname === "/login" ||
+    pathname.startsWith("/auth") ||
     pathname === "/links" ||
     pathname.startsWith("/links/") ||
     pathname === "/bio" ||
@@ -279,7 +281,7 @@ export default {
     }
 
     // 4. Reserved Dashboard & API Routes (Partition from shortlink resolver - BUG_0002)
-    if (isReservedDashboardRoute(pathname)) {
+    if (pathname === "/" || isReservedDashboardRoute(pathname)) {
       const dashboardOrigin =
         env.DASHBOARD_ORIGIN ||
         (hostname.startsWith("staging") || hostname.includes("-stag")
