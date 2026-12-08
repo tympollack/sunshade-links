@@ -353,6 +353,13 @@ describe("Worker Fetch Handler", () => {
     expect(res3.status).toBe(403);
   });
 
+  it("redirects the platform root to the dashboard", async () => {
+
+    const res = await worker.fetch(new Request("https://links.sunshade.icu/"), mockEnv, mockCtx);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://links.sunshade.icu/links");
+  });
+
   it("reserves dashboard routes and forwards to DASHBOARD_ORIGIN (BUG_0002)", async () => {
     mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
     const originalFetch = global.fetch;
