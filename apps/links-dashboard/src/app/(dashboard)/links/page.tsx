@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Modal, Skeleton } from "@digitalcanopy/ui";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { fetchAllLinkRows } from "@/lib/linkRowsClient";
 
 interface LinkRow {
   id: string;
@@ -72,10 +73,7 @@ export default function LinksListingPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await authFetch("/api/v1/links?limit=100");
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) throw new Error(json.error || `Unable to load links (${res.status})`);
-      setRows(json.data || []);
+      setRows(await fetchAllLinkRows<LinkRow>(authFetch));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load links");
     } finally {
@@ -199,6 +197,10 @@ export default function LinksListingPage() {
 
       <Modal isOpen={createOpen} onClose={closeCreateModal} title="Create New Link" size="sm">
         <form onSubmit={handleCreate} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-mono text-slate-300">Short Slug</label>
+            <input required pattern="[A-Za-z0-9_-]+" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="summer-launch" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />
+          </div>
           <div>
             <label className="mb-1 block text-xs font-mono text-slate-300">Title</label>
             <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Launch campaign" className="w-full rounded border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100" />

@@ -10,6 +10,7 @@ import { ChannelRow, ChannelData, formatVanityUrl } from "@/components/links/Cha
 import { TrustBadge } from "@/components/trust/TrustBadge";
 import { TrustDrawer } from "@/components/trust/TrustDrawer";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { fetchAllLinkRows } from "@/lib/linkRowsClient";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
