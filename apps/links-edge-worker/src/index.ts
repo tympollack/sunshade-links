@@ -126,6 +126,8 @@ export function isReservedDashboardRoute(pathname: string): boolean {
   return (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api") ||
+    pathname === "/login" ||
+    pathname.startsWith("/auth") ||
     pathname === "/links" ||
     pathname.startsWith("/links/") ||
     pathname === "/bio" ||

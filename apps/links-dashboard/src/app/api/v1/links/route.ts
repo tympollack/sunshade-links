@@ -22,7 +22,7 @@ const CreateLinkSchema = z.object({
   }, "Only http and https URLs are allowed"),
   title: z.string().max(255).optional(),
   description: z.string().max(1000).optional(),
-  channel_tag: z.string().max(50).default("direct"),
+  channel_tag: z.string().max(50).regex(/^[a-zA-Z0-9_-]+$/, "Channel can only contain letters, numbers, dashes, and underscores").default("direct"),
   click_limit: z.number().int().positive().nullable().optional(),
   expires_at: z.string().datetime().nullable().optional(),
   is_active: z.boolean().default(true),

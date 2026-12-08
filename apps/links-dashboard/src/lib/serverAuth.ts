@@ -52,7 +52,7 @@ export async function createAuthServerClient() {
 
 export function sanitizeNextPath(next: string | null, fallback = '/links'): string {
   if (!next) return fallback;
-  if (next.startsWith('/') && !next.startsWith('//') && !next.includes('://')) return next;
+  if (next.startsWith('/') && !next.startsWith('//') && !next.includes('://') && !next.includes(String.fromCharCode(92))) return next;
   return fallback;
 }
 

@@ -98,7 +98,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
       setQrDataUrl(await QRCode.toDataURL(url, {
         width: 260,
         margin: 1,
-        color: { dark: "#f8fafc", light: "#020617" },
+        color: { dark: "#020617", light: "#ffffff" },
       }));
     } catch {
       setQrDataUrl(null);
@@ -117,7 +117,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
           slug,
           title: canonicalRow?.title || slug,
           destination_url: newDestination.trim() || canonicalRow?.destination_url,
-          channel_tag: newChannel.trim().toLowerCase(),
+          channel_tag: newChannel.trim().toLowerCase().replace(/[^a-z0-9_-]/g, ""),
         }),
       });
       const json = await res.json().catch(() => ({}));

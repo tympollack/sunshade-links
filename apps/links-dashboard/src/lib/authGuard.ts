@@ -236,8 +236,7 @@ async function verifyJwtToken(token: string): Promise<AuthContext> {
     return {
       tenantId: tenantId || data.user.id,
       userId: data.user.id,
-      // Links workspace members can manage their own campaigns; tenancy still scopes every query.
-      role: "admin",
+      role: workspaceRole === "owner" || workspaceRole === "admin" ? "admin" : "member",
       authType: "jwt",
     };
   } catch (err: unknown) {
