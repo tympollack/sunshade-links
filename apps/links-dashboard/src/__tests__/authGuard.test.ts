@@ -19,6 +19,7 @@ describe("authenticateRequest", () => {
     delete process.env.SUNSHADE_API_KEY;
     delete process.env.MASTER_API_KEY;
     delete process.env.LINKS_API_KEY;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project-ref.supabase.co";
   });
 
   it("throws AuthError on missing authorization and cookie", async () => {
@@ -169,6 +170,36 @@ describe("authenticateRequest", () => {
 
     const auth = await authenticateRequest(req);
     expect(auth.userId).toBe("usr_chunked_cookie");
+    expect(getUser).toHaveBeenCalledWith(accessToken);
+  });
+
+  it("ignores foreign Supabase project cookies when selecting the session token", async () => {
+    const accessToken = "production.header.signature";
+    const getUser = vi.fn().mockResolvedValue({
+      data: {
+        user: {
+          id: "usr_production_cookie",
+          app_metadata: {},
+          user_metadata: {},
+        },
+      },
+      error: null,
+    });
+    const supabaseModule = await import("../lib/supabase");
+    vi.spyOn(supabaseModule, "getServiceSupabase").mockReturnValue({
+      auth: { getUser },
+    } as any);
+
+    const encodeSession = (token: string) =>
+      `base64-${Buffer.from(JSON.stringify({ access_token: token, refresh_token: "refresh" }), "utf8").toString("base64url")}`;
+    const req = new Request("https://links.sunshade.icu/api/v1/links", {
+      headers: {
+        cookie: `sb-staging-ref-auth-token=${encodeSession("staging.header.signature")}; sb-project-ref-auth-token=${encodeSession(accessToken)}`,
+      },
+    });
+
+    const auth = await authenticateRequest(req);
+    expect(auth.userId).toBe("usr_production_cookie");
     expect(getUser).toHaveBeenCalledWith(accessToken);
   });
 
