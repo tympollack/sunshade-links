@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies, headers } from 'next/headers';
+import { getSupabaseAuthCookieName } from './supabaseAuthCookie';
 
 function requiredEnv(name: string): string {
   return process.env[name] || '';
@@ -21,12 +22,14 @@ export async function createAuthServerClient() {
   const host = forwardedHost && isSunShadeHost(forwardedHost) ? forwardedHost : requestHost;
   const isSunShadeDomain = isSunShadeHost(host);
   const secure = process.env.NODE_ENV === 'production' && !isLocalHost(host);
+  const authCookieName = getSupabaseAuthCookieName();
 
   return createServerClient(
     requiredEnv('NEXT_PUBLIC_SUPABASE_URL'),
     requiredEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY'),
     {
       cookieOptions: {
+        ...(authCookieName ? { name: authCookieName } : {}),
         path: '/',
         sameSite: 'lax',
         secure,

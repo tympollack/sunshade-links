@@ -1,4 +1,5 @@
 import { getServiceSupabase } from "./supabase";
+import { getSupabaseAuthCookieName } from "./supabaseAuthCookie";
 
 export interface AuthContext {
   tenantId: string;
@@ -58,51 +59,74 @@ function parseCookieHeader(cookieHeader: string): Array<{ name: string; value: s
     });
 }
 
-function extractSupabaseAccessToken(cookieHeader: string): string | null {
-  const cookies = parseCookieHeader(cookieHeader);
-  const authCookies = new Map<string, string>();
+function decodeBase64Url(value: string): string | null {
+  try {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
 
-  for (const cookie of cookies) {
-    const match = cookie.name.match(/^(sb-[a-z0-9-]+-auth-token)(?:\.(\d+))?$/i);
-    if (!match) continue;
-    const baseName = match[1];
-    const chunkIndex = match[2] ?? "";
-    authCookies.set(`${baseName}:${chunkIndex}`, cookie.value);
+function extractSupabaseAccessToken(cookieHeader: string): string | null {
+  const baseName = getSupabaseAuthCookieName();
+  if (!baseName) return null;
+
+  let whole: string | undefined;
+  const chunksByIndex = new Map<number, string>();
+
+  for (const cookie of parseCookieHeader(cookieHeader)) {
+    if (cookie.name === baseName) {
+      whole = cookie.value;
+      continue;
+    }
+
+    if (!cookie.name.startsWith(`${baseName}.`)) continue;
+    const suffix = cookie.name.slice(baseName.length + 1);
+    if (!/^\d+$/.test(suffix)) continue;
+    chunksByIndex.set(Number(suffix), cookie.value);
   }
 
-  const baseNames = Array.from(new Set(Array.from(authCookies.keys()).map((key) => key.split(":")[0])));
-  for (const baseName of baseNames) {
-    const chunks: string[] = [];
-    const whole = authCookies.get(`${baseName}:`);
-    if (whole) {
-      chunks.push(whole);
-    } else {
-      for (let index = 0; ; index += 1) {
-        const chunk = authCookies.get(`${baseName}:${index}`);
-        if (chunk === undefined) break;
-        chunks.push(chunk);
-      }
+  const chunks: string[] = [];
+  if (whole !== undefined) {
+    chunks.push(whole);
+  } else {
+    for (let index = 0; ; index += 1) {
+      const chunk = chunksByIndex.get(index);
+      if (chunk === undefined) break;
+      chunks.push(chunk);
     }
+  }
 
-    const value = chunks.join("");
-    if (!value) continue;
+  let value = chunks.join("");
+  if (!value) return null;
 
-    if (value.split(".").length === 3) {
-      return value;
-    }
+  if (value.startsWith("base64-")) {
+    const decoded = decodeBase64Url(value.slice("base64-".length));
+    if (!decoded) return null;
+    value = decoded;
+  }
 
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      if (Array.isArray(parsed) && typeof parsed[0] === "string") {
-        return parsed[0];
-      }
-      if (parsed && typeof parsed === "object") {
-        const token = (parsed as { access_token?: unknown }).access_token;
-        if (typeof token === "string") return token;
-      }
-    } catch {
-      // Continue through auth failure path below.
-    }
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    parsed = null;
+  }
+
+  if (Array.isArray(parsed) && typeof parsed[0] === "string") {
+    return parsed[0];
+  }
+  if (parsed && typeof parsed === "object") {
+    const token = (parsed as { access_token?: unknown }).access_token;
+    if (typeof token === "string") return token;
+  }
+
+  if (value.split(".").length === 3) {
+    return value;
   }
 
   return null;

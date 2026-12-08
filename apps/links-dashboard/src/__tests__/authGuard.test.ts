@@ -19,6 +19,7 @@ describe("authenticateRequest", () => {
     delete process.env.SUNSHADE_API_KEY;
     delete process.env.MASTER_API_KEY;
     delete process.env.LINKS_API_KEY;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project-ref.supabase.co";
   });
 
   it("throws AuthError on missing authorization and cookie", async () => {
@@ -103,6 +104,103 @@ describe("authenticateRequest", () => {
     expect(auth.role).toBe("admin");
     expect(eq).toHaveBeenCalledWith("api_key_hash", expectedHash);
     expect(eq).not.toHaveBeenCalledWith("api_key", key);
+  });
+
+  it("extracts JWTs from Supabase base64url-encoded session cookies", async () => {
+    const accessToken = "header.payload.signature";
+    const getUser = vi.fn().mockResolvedValue({
+      data: {
+        user: {
+          id: "usr_cookie_session",
+          app_metadata: {},
+          user_metadata: {},
+        },
+      },
+      error: null,
+    });
+    const supabaseModule = await import("../lib/supabase");
+    vi.spyOn(supabaseModule, "getServiceSupabase").mockReturnValue({
+      auth: { getUser },
+    } as any);
+
+    const sessionValue = JSON.stringify({
+      access_token: accessToken,
+      refresh_token: "refresh-token",
+      token_type: "bearer",
+    });
+    const encoded = `base64-${Buffer.from(sessionValue, "utf8").toString("base64url")}`;
+    const req = new Request("https://links.sunshade.icu/api/v1/links", {
+      headers: { cookie: `sb-project-ref-auth-token=${encoded}` },
+    });
+
+    const auth = await authenticateRequest(req);
+    expect(auth.userId).toBe("usr_cookie_session");
+    expect(getUser).toHaveBeenCalledWith(accessToken);
+  });
+
+  it("reassembles chunked Supabase base64url session cookies before extracting JWTs", async () => {
+    const accessToken = "chunked.header.signature";
+    const getUser = vi.fn().mockResolvedValue({
+      data: {
+        user: {
+          id: "usr_chunked_cookie",
+          app_metadata: {},
+          user_metadata: {},
+        },
+      },
+      error: null,
+    });
+    const supabaseModule = await import("../lib/supabase");
+    vi.spyOn(supabaseModule, "getServiceSupabase").mockReturnValue({
+      auth: { getUser },
+    } as any);
+
+    const sessionValue = JSON.stringify({
+      access_token: accessToken,
+      refresh_token: "refresh-token",
+      token_type: "bearer",
+    });
+    const encoded = `base64-${Buffer.from(sessionValue, "utf8").toString("base64url")}`;
+    const midpoint = Math.ceil(encoded.length / 2);
+    const req = new Request("https://links.sunshade.icu/api/v1/links", {
+      headers: {
+        cookie: `sb-project-ref-auth-token.0=${encoded.slice(0, midpoint)}; sb-project-ref-auth-token.1=${encoded.slice(midpoint)}`,
+      },
+    });
+
+    const auth = await authenticateRequest(req);
+    expect(auth.userId).toBe("usr_chunked_cookie");
+    expect(getUser).toHaveBeenCalledWith(accessToken);
+  });
+
+  it("ignores foreign Supabase project cookies when selecting the session token", async () => {
+    const accessToken = "production.header.signature";
+    const getUser = vi.fn().mockResolvedValue({
+      data: {
+        user: {
+          id: "usr_production_cookie",
+          app_metadata: {},
+          user_metadata: {},
+        },
+      },
+      error: null,
+    });
+    const supabaseModule = await import("../lib/supabase");
+    vi.spyOn(supabaseModule, "getServiceSupabase").mockReturnValue({
+      auth: { getUser },
+    } as any);
+
+    const encodeSession = (token: string) =>
+      `base64-${Buffer.from(JSON.stringify({ access_token: token, refresh_token: "refresh" }), "utf8").toString("base64url")}`;
+    const req = new Request("https://links.sunshade.icu/api/v1/links", {
+      headers: {
+        cookie: `sb-staging-ref-auth-token=${encodeSession("staging.header.signature")}; sb-project-ref-auth-token=${encodeSession(accessToken)}`,
+      },
+    });
+
+    const auth = await authenticateRequest(req);
+    expect(auth.userId).toBe("usr_production_cookie");
+    expect(getUser).toHaveBeenCalledWith(accessToken);
   });
 
   it("never trusts client-supplied user_metadata for tenantId", async () => {
