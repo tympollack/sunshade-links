@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import nacl from "tweetnacl";
 
 export interface DidDocument {
   id: string; // e.g. "did:sunshade:tenant_123"
@@ -23,35 +23,35 @@ export function validateDidFormat(did: string): boolean {
   return didRegex.test(did);
 }
 
+function hexToBytes(hex: string): Uint8Array {
+  if (!/^[a-fA-F0-9]+$/.test(hex) || hex.length % 2 !== 0) {
+    throw new Error("Invalid hex input");
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
 /**
  * Verifies Ed25519 cryptographic signature against data and public key
  */
 export function verifyEd25519Signature(
-  data: string | Buffer,
+  data: string | Uint8Array,
   signatureHex: string,
   publicKeyHex: string
 ): boolean {
   try {
-    const rawPubKey = Buffer.from(publicKeyHex, "hex");
-    if (rawPubKey.length !== 32) {
+    const publicKey = hexToBytes(publicKeyHex);
+    if (publicKey.length !== 32) {
       return false;
     }
 
-    // Wrap 32-byte raw Ed25519 public key in standard SPKI DER format
-    // Prefix: 302a300506032b6570032100 (12 bytes)
-    const spkiPrefix = Buffer.from("302a300506032b6570032100", "hex");
-    const spkiKey = Buffer.concat([spkiPrefix, rawPubKey]);
+    const signature = hexToBytes(signatureHex);
+    const message = typeof data === "string" ? new TextEncoder().encode(data) : data;
 
-    const keyObject = crypto.createPublicKey({
-      key: spkiKey,
-      format: "der",
-      type: "spki",
-    });
-
-    const sigBuffer = Buffer.from(signatureHex, "hex");
-    const dataBuffer = typeof data === "string" ? Buffer.from(data, "utf8") : data;
-
-    return crypto.verify(null, dataBuffer, keyObject, sigBuffer);
+    return nacl.sign.detached.verify(message, signature, publicKey);
   } catch {
     return false;
   }

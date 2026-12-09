@@ -1,9 +1,15 @@
 import type { ReactNode } from "react";
 import "./globals.css";
+import { LinksTelemetryProvider } from "../components/LinksTelemetryProvider";
+import { AuthProvider } from "../components/auth/AuthProvider";
+import { SiteHeader } from "../components/layout/SiteHeader";
 
 export const metadata = {
   title: "SunShade Links · links.sunshade.icu",
-  description: "Universal linking, telemetry, and trust verification engine.",
+  description: "Universal linking, privacy-preserving telemetry, and trust verification.",
+  icons: {
+    icon: "/sunshade-logo.svg",
+  },
 };
 
 export const viewport = {
@@ -16,7 +22,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className="h-full antialiased dark">
       <body className="h-full bg-slate-950 text-slate-100 font-sans selection:bg-amber-500/30 selection:text-amber-200">
-        {children}
+        <AuthProvider>
+          <LinksTelemetryProvider>
+            <SiteHeader />
+            {children}
+          </LinksTelemetryProvider>
+        </AuthProvider>
       </body>
     </html>
   );

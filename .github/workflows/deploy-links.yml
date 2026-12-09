@@ -3,17 +3,26 @@ name: Deploy SunShade Links
 on:
   push:
     branches:
-      - staging
       - main
+      - staging
   pull_request:
     branches:
-      - staging
       - main
+      - staging
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  verify:
-    name: Lint, Typecheck & Test
+  verify-and-deploy:
+    name: Verify & Deploy Links Platform
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,96 +31,227 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck monorepo
-        run: npm run typecheck
+      - name: TypeScript Compiler Verification
+        run: npx tsc --noEmit
 
-      - name: Run Vitest test matrix
+      - name: Run Test Suite
         run: npm test
 
-      - name: Verify Database Migrations
+      - name: Build All Workspaces
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+
+      - name: Validate Supabase Staging Credentials
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/staging'
         run: |
-          echo "Checking migrations alignment with sunshade-db-platform..."
-          # Validates schema consistency against database platform
-          if [ -d "../sunshade-db-platform" ]; then
-            echo "Local database platform directory detected."
-          else
-            echo "Database platform checks mocked for standalone CI runner."
+          HAS_STAGING_URL="${{ secrets.STAGING_SUPABASE_URL != '' && '1' || '0' }}"
+          HAS_STAGING_ANON_KEY="${{ secrets.STAGING_SUPABASE_ANON_KEY != '' && '1' || '0' }}"
+          HAS_STAGING_SERVICE_KEY="${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY != '' && '1' || '0' }}"
+          if [ "$HAS_STAGING_URL" -ne 1 ] || [ "$HAS_STAGING_ANON_KEY" -ne 1 ] || [ "$HAS_STAGING_SERVICE_KEY" -ne 1 ]; then
+            echo "::error::Staging requires STAGING_SUPABASE_URL, STAGING_SUPABASE_ANON_KEY, and STAGING_SUPABASE_SERVICE_ROLE_KEY. Production credentials must not be reused for staging because that exposes staging test data and sessions in production."
+            exit 1
           fi
+          if [ "${{ secrets.STAGING_SUPABASE_URL }}" = "${{ secrets.SUPABASE_URL }}" ]; then
+            echo "::error::STAGING_SUPABASE_URL must reference the separate staging Supabase project, not the production project."
+            exit 1
+          fi
+          echo "Isolated staging Supabase credentials configured."
 
-  deploy-preview:
-    name: Deploy PR Preview Environment
-    needs: verify
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Deploy Edge Worker Preview
+      - name: Deploy Edge Worker (Staging)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/staging'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.171.1"
           workingDirectory: apps/links-edge-worker
-          command: deploy --env staging
-        continue-on-error: true
+          environment: staging
+          command: deploy
+          secrets: |
+            SUPABASE_URL
+            SUPABASE_SERVICE_ROLE_KEY
+            MASTER_API_KEY
+        env:
+          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          MASTER_API_KEY: ${{ secrets.MASTER_API_KEY }}
 
-      - name: Output Preview Summary
-        run: |
-          COMMIT_HASH=$(echo ${{ github.event.pull_request.head.sha }} | cut -c1-7)
-          echo "### 🚀 Preview Deployment Ready" >> $GITHUB_STEP_SUMMARY
-          echo "- **Worker Preview:** \`https://staging-links.sunshade.icu\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **Commit Hash Subdomain:** \`preview-${COMMIT_HASH}.links.sunshade.icu\`" >> $GITHUB_STEP_SUMMARY
-
-  deploy-production:
-    name: Deploy Worker & Dashboard Production
-    needs: verify
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Deploy Cloudflare Edge Worker
+      - name: Deploy Edge Worker (Production)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.171.1"
           workingDirectory: apps/links-edge-worker
-          command: deploy --env ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
-        continue-on-error: true
+          environment: production
+          command: deploy
+          secrets: |
+            SUPABASE_URL
+            SUPABASE_SERVICE_ROLE_KEY
+            MASTER_API_KEY
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          MASTER_API_KEY: ${{ secrets.MASTER_API_KEY }}
 
-      - name: Build Dashboard for Cloudflare Pages
+      - name: Build Dashboard for Cloudflare Pages (Staging)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/staging'
         run: |
           cd apps/links-dashboard
-          # Build Cloudflare-compatible Next.js artifact with Edge functions bundle (BUG_0001)
-          npx --yes --legacy-peer-deps @cloudflare/next-on-pages --outdir .vercel/output/static || (npx next build && mkdir -p .vercel/output/static && cp -r .next/* .vercel/output/static/)
+          npx --yes --legacy-peer-deps @cloudflare/next-on-pages --outdir .vercel/output/static
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          LINKS_EDGE_URL: https://links-stag.sunshade.icu
+          NEXT_PUBLIC_LINKS_EDGE_URL: https://links-stag.sunshade.icu
 
-      - name: Deploy Dashboard to Cloudflare Pages
+
+      - name: Configure Pages Secrets (Staging)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/staging'
+        working-directory: apps/links-dashboard
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+          const keys = [
+            "SUPABASE_URL",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "SUPABASE_ANON_KEY",
+            "NEXT_PUBLIC_SUPABASE_URL",
+            "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+            "MASTER_API_KEY",
+            "LINKS_EDGE_URL",
+            "NEXT_PUBLIC_LINKS_EDGE_URL",
+          ];
+          const secrets = {};
+          for (const key of keys) {
+            if (process.env[key]) secrets[key] = process.env[key];
+          }
+          fs.writeFileSync(".pages-secrets.json", JSON.stringify(secrets));
+          NODE
+          npx --yes wrangler@4.171.1 pages secret bulk .pages-secrets.json --project-name=sunshade-links --env=preview
+          rm -f .pages-secrets.json
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          MASTER_API_KEY: ${{ secrets.MASTER_API_KEY }}
+          LINKS_EDGE_URL: https://links-stag.sunshade.icu
+          NEXT_PUBLIC_LINKS_EDGE_URL: https://links-stag.sunshade.icu
+
+      - name: Ensure Pages Node Compatibility (Staging)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/staging'
+        run: node scripts/provision-cloudflare.mjs --pages-compat-only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Deploy Dashboard to Cloudflare Pages (Staging)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/staging'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.171.1"
           workingDirectory: apps/links-dashboard
-          command: pages deploy .vercel/output/static --project-name=sunshade-links-dashboard --branch=${{ github.ref_name }}
-        continue-on-error: true
+          command: pages deploy .vercel/output/static --project-name=sunshade-links --branch=staging
+
+      - name: Build Dashboard for Cloudflare Pages (Production)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          cd apps/links-dashboard
+          npx --yes --legacy-peer-deps @cloudflare/next-on-pages --outdir .vercel/output/static
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          LINKS_EDGE_URL: https://links.sunshade.icu
+          NEXT_PUBLIC_LINKS_EDGE_URL: https://links.sunshade.icu
+
+
+      - name: Configure Pages Secrets (Production)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        working-directory: apps/links-dashboard
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+          const keys = [
+            "SUPABASE_URL",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "SUPABASE_ANON_KEY",
+            "NEXT_PUBLIC_SUPABASE_URL",
+            "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+            "MASTER_API_KEY",
+            "LINKS_EDGE_URL",
+            "NEXT_PUBLIC_LINKS_EDGE_URL",
+          ];
+          const secrets = {};
+          for (const key of keys) {
+            if (process.env[key]) secrets[key] = process.env[key];
+          }
+          fs.writeFileSync(".pages-secrets.json", JSON.stringify(secrets));
+          NODE
+          npx --yes wrangler@4.171.1 pages secret bulk .pages-secrets.json --project-name=sunshade-links --env=production
+          rm -f .pages-secrets.json
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+          MASTER_API_KEY: ${{ secrets.MASTER_API_KEY }}
+          LINKS_EDGE_URL: https://links.sunshade.icu
+          NEXT_PUBLIC_LINKS_EDGE_URL: https://links.sunshade.icu
+
+      - name: Ensure Pages Node Compatibility (Production)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: node scripts/provision-cloudflare.mjs --pages-compat-only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Deploy Dashboard to Cloudflare Pages (Production)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.171.1"
+          workingDirectory: apps/links-dashboard
+          command: pages deploy .vercel/output/static --project-name=sunshade-links --branch=main
+
+      - name: Post-Deploy Smoke Test (dashboard and Worker health)
+        if: github.event_name != 'pull_request'
+        run: |
+          TARGET_HOST="${{ github.ref == 'refs/heads/main' && 'https://links.sunshade.icu' || 'https://links-stag.sunshade.icu' }}"
+          sleep 5
+          for HEALTH_PATH in /api/health /_health; do
+            echo "Verifying health endpoint at $TARGET_HOST$HEALTH_PATH..."
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --retry 6 --retry-delay 5 --retry-connrefused "$TARGET_HOST$HEALTH_PATH")
+            echo "HTTP response status: $STATUS"
+            if [ "$STATUS" -ne 200 ]; then
+              echo "Smoke test verification failed for $HEALTH_PATH: expected HTTP 200, received $STATUS"
+              exit 1
+            fi
+          done
+          echo "Smoke test passed successfully: dashboard and Worker health endpoints are live."

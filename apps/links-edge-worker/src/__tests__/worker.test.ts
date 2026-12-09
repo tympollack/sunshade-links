@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import worker, { Env, CachedLinkRecord } from "../index";
+import worker, { ClickCounter, Env, CachedLinkRecord } from "../index";
 
 describe("Worker Fetch Handler", () => {
   let mockEnv: Env;
@@ -249,6 +249,39 @@ describe("Worker Fetch Handler", () => {
     expect(res4.headers.get("location")).toBe("https://target.com/vault");
   });
 
+  it("does not consume a click limit until a protected link redirects", async () => {
+    const passwordHash = "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3";
+    const protectedRecord: CachedLinkRecord = {
+      id: "lnk_protected_once",
+      tenant_id: "ten_1",
+      slug: "once-secret",
+      destination_url: "https://target.com/once",
+      is_active: true,
+      password_hash: passwordHash,
+      click_limit: 1,
+      trust_score: 90,
+    };
+
+    (mockEnv.LINKS_KV.get as any).mockImplementation((key: string) => {
+      if (key.startsWith("slug:")) return Promise.resolve(protectedRecord);
+      return Promise.resolve(null);
+    });
+
+    const promptRes = await worker.fetch(new Request("https://links.sunshade.icu/once-secret"), mockEnv, mockCtx);
+    expect(promptRes.status).toBe(401);
+    expect(mockEnv.LINKS_KV.put).not.toHaveBeenCalledWith("clicks:lnk_protected_once", "1");
+
+    const formData = new FormData();
+    formData.set("pass", "123");
+    const postRes = await worker.fetch(new Request("https://links.sunshade.icu/once-secret", {
+      method: "POST",
+      body: formData,
+    }), mockEnv, mockCtx);
+    expect(postRes.status).toBe(303);
+    expect(postRes.headers.get("location")).toBe("https://target.com/once");
+    expect(mockEnv.LINKS_KV.put).toHaveBeenCalledWith("clicks:lnk_protected_once", "1");
+  });
+
   it("verifies salted PBKDF2 password hashes (SEC_0004)", async () => {
     // Generate salt and PBKDF2 hash for "topsecret"
     const saltHex = "0102030405060708090a0b0c0d0e0f10";
@@ -320,6 +353,24 @@ describe("Worker Fetch Handler", () => {
     expect(res3.status).toBe(403);
   });
 
+  it("proxies the platform root to the public product home", async () => {
+    mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response("Public home HTML", { status: 200 }));
+    global.fetch = fetchSpy;
+
+    try {
+      const res = await worker.fetch(new Request("https://links.sunshade.icu/"), mockEnv, mockCtx);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe("Public home HTML");
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/" })
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
   it("reserves dashboard routes and forwards to DASHBOARD_ORIGIN (BUG_0002)", async () => {
     mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
     const originalFetch = global.fetch;
@@ -334,13 +385,69 @@ describe("Worker Fetch Handler", () => {
       expect(fetchSpy).toHaveBeenCalledWith(
         expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/links" })
       );
+      const proxiedRequest = fetchSpy.mock.calls[0][0] as Request;
+      expect(proxiedRequest.headers.get("x-forwarded-host")).toBe("links.sunshade.icu");
+      expect(proxiedRequest.headers.get("x-forwarded-proto")).toBe("https");
+      expect(proxiedRequest.headers.get("x-links-original-host")).toBe("links.sunshade.icu");
+      expect(proxiedRequest.headers.get("x-links-original-proto")).toBe("https");
       expect(mockEnv.LINKS_KV.get).not.toHaveBeenCalled();
 
-      const req2 = new Request("https://links.sunshade.icu/api/v1/links");
+      const req2 = new Request("https://links.sunshade.icu/api/v1/links", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ slug: "proxy-body-check" }),
+      });
       await worker.fetch(req2, mockEnv, mockCtx);
       expect(fetchSpy).toHaveBeenCalledWith(
         expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/api/v1/links" })
       );
+      const proxiedPost = fetchSpy.mock.calls[1][0] as Request;
+      expect(proxiedPost.method).toBe("POST");
+      expect(await proxiedPost.text()).toBe(JSON.stringify({ slug: "proxy-body-check" }));
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+
+
+  it("proxies /api/health to the standardized dashboard health endpoint", async () => {
+    mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "healthy" }), { status: 200 }));
+    global.fetch = fetchSpy;
+
+    try {
+      const res = await worker.fetch(new Request("https://links.sunshade.icu/api/health"), mockEnv, mockCtx);
+      expect(res.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/api/health" })
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it("does not forward custom-domain hosts as trusted SSO origins", async () => {
+    mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response("Dashboard HTML", { status: 200 }));
+    global.fetch = fetchSpy;
+
+    try {
+      (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
+        hostname: "go.example.com",
+        tenant_id: "ten_custom",
+        is_active: true,
+        ssl_status: "active",
+      });
+      const req = new Request("https://go.example.com/login", {
+        headers: { "x-links-original-host": "attacker.example" },
+      });
+      await worker.fetch(req, mockEnv, mockCtx);
+      const proxiedRequest = fetchSpy.mock.calls[0][0] as Request;
+      expect(proxiedRequest.headers.get("x-links-original-host")).toBeNull();
+      expect(proxiedRequest.headers.get("x-forwarded-host")).toBeNull();
     } finally {
       global.fetch = originalFetch;
     }
@@ -365,6 +472,115 @@ describe("Worker Fetch Handler", () => {
     const res = await worker.fetch(req, mockEnv, mockCtx);
     expect(res.status).toBe(410);
     expect(await res.text()).toContain("Link Click Limit Exceeded");
+  });
+
+
+  it("uses the Durable Object counter for click-limit reservations when bound", async () => {
+    const limitedRecord: CachedLinkRecord = {
+      id: "lnk_durable_limited",
+      tenant_id: "ten_1",
+      slug: "durable-capped",
+      destination_url: "https://example.com/limited",
+      is_active: true,
+      click_limit: 10,
+    };
+    (mockEnv.LINKS_KV.get as any).mockImplementation((key: string) => {
+      if (key.startsWith("slug:")) return Promise.resolve(limitedRecord);
+      return Promise.resolve(null);
+    });
+    const counterFetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ allowed: true, count: 5 })));
+    const objectId = {} as DurableObjectId;
+    const getStub = vi.fn().mockReturnValue({ fetch: counterFetch });
+    mockEnv.CLICK_COUNTER = {
+      idFromName: vi.fn().mockReturnValue(objectId),
+      get: getStub,
+    } as any;
+
+    const res = await worker.fetch(new Request("https://links.sunshade.icu/durable-capped"), mockEnv, mockCtx);
+
+    expect(res.status).toBe(302);
+    expect(getStub).toHaveBeenCalledWith(objectId);
+    expect(counterFetch).toHaveBeenCalledTimes(2);
+    const actions = counterFetch.mock.calls.map((call) => JSON.parse((call[1] as RequestInit).body as string).action);
+    expect(actions).toEqual(["peek", "reserve"]);
+    expect(mockEnv.LINKS_KV.put).not.toHaveBeenCalledWith("clicks:lnk_durable_limited", expect.anything());
+  });
+
+  it("fails closed when the Durable Object click counter is unavailable", async () => {
+    const limitedRecord: CachedLinkRecord = {
+      id: "lnk_counter_unavailable",
+      tenant_id: "ten_1",
+      slug: "counter-unavailable",
+      destination_url: "https://example.com/limited",
+      is_active: true,
+      click_limit: 1,
+    };
+    (mockEnv.LINKS_KV.get as any).mockImplementation((key: string) => {
+      if (key.startsWith("slug:")) return Promise.resolve(limitedRecord);
+      if (key === "clicks:lnk_counter_unavailable") return Promise.resolve("0");
+      return Promise.resolve(null);
+    });
+    const counterFetch = vi.fn().mockResolvedValue(new Response("error", { status: 503 }));
+    mockEnv.CLICK_COUNTER = {
+      idFromName: vi.fn().mockReturnValue({} as DurableObjectId),
+      get: vi.fn().mockReturnValue({ fetch: counterFetch }),
+    } as any;
+
+    const res = await worker.fetch(new Request("https://links.sunshade.icu/counter-unavailable"), mockEnv, mockCtx);
+
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain("Click limit enforcement unavailable");
+  });
+
+  it("seeds ClickCounter once from legacy KV counts on rollout so exhausted links stay blocked", async () => {
+    const stored = new Map<string, number>();
+    const state = {
+      storage: {
+        get: vi.fn().mockImplementation((key: string) => Promise.resolve(stored.get(key))),
+        put: vi.fn().mockImplementation((key: string, value: number) => {
+          stored.set(key, value);
+          return Promise.resolve();
+        }),
+      },
+    };
+    (mockEnv.LINKS_KV.get as any).mockImplementation((key: string) => {
+      if (key === "clicks:lnk_seed") return Promise.resolve("3");
+      return Promise.resolve(null);
+    });
+    const counter = new ClickCounter(state as any, mockEnv);
+
+    const res1 = await counter.fetch(new Request("https://click-counter.internal/", {
+      method: "POST",
+      body: JSON.stringify({ action: "reserve", limit: 4, linkId: "lnk_seed" }),
+    }));
+    expect(res1.status).toBe(200);
+    expect(await res1.json()).toEqual({ allowed: true, count: 4 });
+    expect(stored.get("count")).toBe(4);
+
+    // Subsequent request is rejected using persisted DO storage without re-reading KV
+    const res2 = await counter.fetch(new Request("https://click-counter.internal/", {
+      method: "POST",
+      body: JSON.stringify({ action: "peek", limit: 4, linkId: "lnk_seed" }),
+    }));
+    expect(res2.status).toBe(200);
+    expect(await res2.json()).toEqual({ allowed: false, count: 4 });
+    expect(mockEnv.LINKS_KV.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("redirects auth-prefixed shortlinks like /author-guide instead of proxying to the dashboard", async () => {
+    const cachedRecord: CachedLinkRecord = {
+      id: "lnk_author_guide",
+      tenant_id: "ten_1",
+      slug: "author-guide",
+      destination_url: "https://example.com/guides/author",
+      is_active: true,
+      trust_score: 95,
+    };
+    (mockEnv.LINKS_KV.get as any).mockResolvedValue(cachedRecord);
+
+    const res = await worker.fetch(new Request("https://links.sunshade.icu/author-guide"), mockEnv, mockCtx);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://example.com/guides/author");
   });
 
   it("enforces rate limits on repeated failed password attempts (SEC_0003)", async () => {

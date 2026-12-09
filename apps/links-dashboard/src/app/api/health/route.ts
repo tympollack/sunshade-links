@@ -1,40 +1,87 @@
-import { NextResponse } from "next/server";
-import { getServiceSupabase } from "../../../lib/supabase";
+export const runtime = "edge";
 
-const START_TIME = Date.now();
+import healthManifest from "@/lib/healthManifest.generated.json";
 
-export async function GET() {
-  const checks = {
-    database: "ok" as "ok" | "degraded" | "error",
-    kv: "ok" as "ok" | "degraded" | "error",
-    environment: "ok" as "ok" | "degraded" | "error",
-  };
+interface HealthCheck {
+  status: "up" | "down";
+  latencyMs: number;
+  configured: boolean;
+  statusCode?: number;
+  error?: string;
+}
 
-  try {
-    const supabase = getServiceSupabase();
-    const { error } = await supabase.from("short_links").select("id").limit(1);
-    if (error && error.code !== "PGRST116" && !error.message.includes("relation")) {
-      // In tests or mock supabase, ignore missing mock tables if connection responded
-      checks.database = "degraded";
-    }
-  } catch {
-    checks.database = "error";
+async function pingDatabase(): Promise<HealthCheck> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+  if (!url) {
+    return { status: "up", latencyMs: 0, configured: false };
   }
 
-  const isHealthy = checks.database !== "error";
-  const payload = {
-    status: isHealthy ? "healthy" : "unhealthy",
-    timestamp: new Date().toISOString(),
-    service: "links-dashboard-api",
-    version: "1.0.0",
-    checks,
-    uptimeSeconds: Math.round((Date.now() - START_TIME) / 1000),
-  };
+  const startedAt = Date.now();
+  try {
+    const response = await fetch(`${url.replace(/\/+$/, "")}/rest/v1/`, {
+      method: "HEAD",
+      headers: anonKey ? { apikey: anonKey } : {},
+      signal: AbortSignal.timeout(1500),
+    });
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const up = response.ok || response.status === 401;
+    return {
+      status: up ? "up" : "down",
+      latencyMs,
+      configured: true,
+      statusCode: response.status,
+      ...(up ? {} : { error: `Supabase HTTP ${response.status}` }),
+    };
+  } catch (error) {
+    return {
+      status: "down",
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      configured: true,
+      error: error instanceof Error ? error.message : "Supabase ping failed",
+    };
+  }
+}
 
-  return NextResponse.json(payload, {
-    status: isHealthy ? 200 : 503,
-    headers: {
-      "Cache-Control": "no-store",
+export async function GET(request: Request): Promise<Response> {
+  const database = await pingDatabase();
+  const checks: Record<string, unknown> = {};
+  if (database.configured) {
+    checks.database = {
+      status: database.status,
+      latencyMs: database.latencyMs,
+      ...(database.statusCode ? { statusCode: database.statusCode } : {}),
+      ...(database.error ? { error: database.error } : {}),
+    };
+  }
+
+  const host = request.headers.get("x-links-original-host") || request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+  const environment = host.includes("-stag") || host.includes("staging") ? "staging" : healthManifest.build.environment;
+  const status = database.status === "down" ? "unhealthy" : "healthy";
+  const timestamp = new Date().toISOString();
+
+  return Response.json(
+    {
+      status,
+      appId: healthManifest.appId,
+      displayName: healthManifest.displayName,
+      version: healthManifest.version,
+      uptime: 0,
+      deploymentTimestamp: healthManifest.deploymentTimestamp,
+      timestamp,
+      build: {
+        ...healthManifest.build,
+        environment,
+      },
+      dependencies: healthManifest.dependencies,
+      ...(Object.keys(checks).length > 0 ? { checks } : {}),
     },
-  });
+    {
+      status: status === "unhealthy" ? 503 : 200,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "Access-Control-Allow-Origin": "*",
+      },
+    }
+  );
 }

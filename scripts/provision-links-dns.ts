@@ -48,21 +48,7 @@ export function buildDnsProvisionPlan(workerTarget = "sunshade-links-edge.worker
     dnsRecords: [
       {
         type: "CNAME",
-        name: "links.sunshade.icu",
-        content: workerTarget,
-        proxied: true,
-        ttl: 1, // Auto
-      },
-      {
-        type: "CNAME",
         name: "cname.links.sunshade.icu",
-        content: workerTarget,
-        proxied: true,
-        ttl: 1,
-      },
-      {
-        type: "CNAME",
-        name: "staging-links.sunshade.icu",
         content: workerTarget,
         proxied: true,
         ttl: 1,

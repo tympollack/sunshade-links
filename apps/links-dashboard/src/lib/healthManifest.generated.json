@@ -1,0 +1,31 @@
+{
+  "appId": "sunshade-links",
+  "displayName": "SunShade Links",
+  "version": "0.1.0",
+  "deploymentTimestamp": "2026-12-08T18:33:56.157Z",
+  "build": {
+    "commitSha": "471978ce9aa5a725a94a34381a6d02966a6ada7e",
+    "shortSha": "471978c",
+    "branch": "fix/links-health-package-telemetry",
+    "environment": "development",
+    "buildTime": "2026-12-08T18:33:56.157Z",
+    "region": null,
+    "provider": "custom"
+  },
+  "dependencies": {
+    "digitalCanopy": {
+      "@digitalcanopy/analytics": "^0.3.0",
+      "@digitalcanopy/health": "^0.2.1",
+      "@digitalcanopy/links": "^1.0.0",
+      "@digitalcanopy/supabase": "^0.1.0",
+      "@digitalcanopy/ui": "^0.4.0"
+    },
+    "resolvedDigitalCanopy": {
+      "@digitalcanopy/analytics": "0.3.0",
+      "@digitalcanopy/health": "0.2.1",
+      "@digitalcanopy/links": "1.0.0",
+      "@digitalcanopy/supabase": "0.1.0",
+      "@digitalcanopy/ui": "0.4.0"
+    }
+  }
+}

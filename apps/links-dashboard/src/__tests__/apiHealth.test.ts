@@ -1,23 +1,19 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { GET as healthCheck } from "../app/api/health/route";
-import * as supabaseModule from "../lib/supabase";
 
 describe("Health Check API Endpoint", () => {
-  it("returns healthy status (200) when dependencies are reachable", async () => {
-    const mockQueryBuilder = {
-      from: vi.fn().mockReturnThis(),
-      select: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValue({ data: [{ id: "1" }], error: null }),
-    };
-
-    vi.spyOn(supabaseModule, "getServiceSupabase").mockReturnValue(mockQueryBuilder as any);
-
-    const res = await healthCheck();
+  it("returns standardized health, build, and DigitalCanopy dependency telemetry", async () => {
+    const res = await healthCheck(new Request("http://localhost/api/health"));
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.status).toBe("healthy");
-    expect(json.service).toBe("links-dashboard-api");
-    expect(json.checks.database).toBe("ok");
-    expect(json.uptimeSeconds).toBeGreaterThanOrEqual(0);
+    expect(json.appId).toBe("sunshade-links");
+    expect(json.version).toBe("0.1.0");
+    expect(json.build).toBeDefined();
+    expect(json.dependencies.digitalCanopy["@digitalcanopy/health"]).toBeDefined();
+    expect(json.dependencies.digitalCanopy["@digitalcanopy/ui"]).toBeDefined();
+    expect(json.dependencies.digitalCanopy["@digitalcanopy/supabase"]).toBeDefined();
+    expect(json.dependencies.digitalCanopy["@digitalcanopy/analytics"]).toBeDefined();
+    expect(json.dependencies.resolvedDigitalCanopy["@digitalcanopy/health"]).toMatch(/^\d+\.\d+\.\d+/);
   });
 });

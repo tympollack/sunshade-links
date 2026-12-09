@@ -81,7 +81,7 @@ describe("Bio API Route /api/v1/bio/[username] (SEC_0001, BUG_0003)", () => {
 
   it("allows service_role to modify any bio profile (SEC_0002)", async () => {
     vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
-      tenantId: "ten_master",
+      tenantId: "00000000-0000-0000-0000-000000000000",
       userId: "service_user",
       authType: "jwt",
       role: "service_role",
@@ -159,7 +159,7 @@ describe("Bio API Route /api/v1/bio/[username] (SEC_0001, BUG_0003)", () => {
       data: {
         username: "tymz",
         display_name: "Tymz from DB",
-        bio: "DB Bio",
+        bio_text: "DB Bio",
         avatar_url: "https://example.com/avatar.png",
         theme_config: { theme: "emerald", links: [] },
       },

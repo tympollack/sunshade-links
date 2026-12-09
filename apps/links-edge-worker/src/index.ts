@@ -14,6 +14,7 @@ export interface Env {
   LINKS_KV: KVNamespace;
   TELEMETRY_QUEUE: Queue<TelemetryPayload>;
   RATE_LIMITER: RateLimiterBinding;
+  CLICK_COUNTER?: DurableObjectNamespace;
   SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   DASHBOARD_ORIGIN?: string;
@@ -28,9 +29,172 @@ export interface CachedLinkRecord {
   expires_at?: string | null;
   click_limit?: number | null;
   password_hash?: string | null;
+  is_password_protected?: boolean;
   channel_tag?: string;
   trust_score?: number;
   trust_flags?: Record<string, unknown>;
+}
+
+
+interface ClickCounterResponse {
+  allowed: boolean;
+  count: number;
+}
+
+export class ClickCounter {
+  constructor(
+    private readonly state: DurableObjectState,
+    private readonly env?: Env
+  ) {}
+
+  private async readSeedCount(linkId: string): Promise<number> {
+    let kvCount = 0;
+    if (this.env?.LINKS_KV) {
+      const countStr = await this.env.LINKS_KV.get(`clicks:${linkId}`);
+      if (countStr) {
+        const parsed = parseInt(countStr, 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          kvCount = parsed;
+        }
+      }
+    }
+
+    let dbCount = 0;
+    if (this.env?.SUPABASE_URL && this.env?.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const countRes = await fetch(
+          `${this.env.SUPABASE_URL}/rest/v1/link_clicks?link_id=eq.${encodeURIComponent(linkId)}&select=id`,
+          {
+            method: "HEAD",
+            headers: {
+              apikey: this.env.SUPABASE_SERVICE_ROLE_KEY,
+              Authorization: `Bearer ${this.env.SUPABASE_SERVICE_ROLE_KEY}`,
+              "Accept-Profile": "links",
+              Prefer: "count=exact",
+              Range: "0-0",
+            },
+          }
+        );
+        if (countRes.ok) {
+          const contentRange = countRes.headers.get("content-range") || "";
+          const totalMatch = contentRange.match(/\/(\d+)$/);
+          if (totalMatch) {
+            const parsed = parseInt(totalMatch[1], 10);
+            if (Number.isFinite(parsed) && parsed > 0) {
+              dbCount = parsed;
+            }
+          }
+        }
+      } catch {
+        // Fall back to KV seed count if Supabase is unreachable during DO initialization
+      }
+    }
+
+    return Math.max(kvCount, dbCount);
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405 });
+    }
+
+    let body: { action?: string; limit?: number; linkId?: string };
+    try {
+      body = await request.json();
+    } catch {
+      return new Response("Invalid counter request", { status: 400 });
+    }
+
+    const limit = Number(body.limit);
+    const linkId = typeof body.linkId === "string" ? body.linkId : "";
+    const action = body.action;
+    if (!linkId || !Number.isInteger(limit) || limit <= 0 || (action !== "peek" && action !== "reserve")) {
+      return new Response("Invalid counter request", { status: 400 });
+    }
+
+    let count: number;
+    try {
+      const loadOrSeed = async () => {
+        const existing = await this.state.storage.get<number>("count");
+        if (existing !== undefined) return existing;
+
+        const seed = await this.readSeedCount(linkId);
+        await this.state.storage.put("count", seed);
+        return seed;
+      };
+      count = typeof this.state.blockConcurrencyWhile === "function"
+        ? await this.state.blockConcurrencyWhile(loadOrSeed)
+        : await loadOrSeed();
+    } catch {
+      return new Response("Click counter initialization unavailable", { status: 503 });
+    }
+
+    if (count >= limit) {
+      return Response.json({ allowed: false, count } satisfies ClickCounterResponse);
+    }
+
+    if (action === "reserve") {
+      count += 1;
+      await this.state.storage.put("count", count);
+    }
+
+    return Response.json({ allowed: true, count } satisfies ClickCounterResponse);
+  }
+}
+
+async function counterRequest(
+  env: Env,
+  linkId: string,
+  limit: number,
+  action: "peek" | "reserve"
+): Promise<ClickCounterResponse | null> {
+  if (!env.CLICK_COUNTER) return null;
+
+  try {
+    const objectId = env.CLICK_COUNTER.idFromName(linkId);
+    const stub = env.CLICK_COUNTER.get(objectId);
+    const response = await stub.fetch("https://click-counter.internal/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, limit, linkId }),
+    });
+    if (!response.ok) return null;
+    return await response.json() as ClickCounterResponse;
+  } catch {
+    return null;
+  }
+}
+
+async function getClickCount(env: Env, linkId: string, limit: number): Promise<number | null> {
+  const counter = await counterRequest(env, linkId, limit, "peek");
+  if (counter) return counter.count;
+
+  if (!env.LINKS_KV) return null;
+  try {
+    const countStr = await env.LINKS_KV.get(`clicks:${linkId}`);
+    return countStr ? parseInt(countStr, 10) || 0 : 0;
+  } catch {
+    return null;
+  }
+}
+
+async function reserveClick(env: Env, linkId: string, limit: number): Promise<"reserved" | "exceeded" | "unavailable"> {
+  if (env.CLICK_COUNTER) {
+    const counter = await counterRequest(env, linkId, limit, "reserve");
+    if (!counter) return "unavailable";
+    return counter.allowed ? "reserved" : "exceeded";
+  }
+
+  if (!env.LINKS_KV) return "unavailable";
+  try {
+    const countStr = await env.LINKS_KV.get(`clicks:${linkId}`);
+    const currentClicks = countStr ? parseInt(countStr, 10) || 0 : 0;
+    if (currentClicks >= limit) return "exceeded";
+    await env.LINKS_KV.put(`clicks:${linkId}`, String(currentClicks + 1));
+    return "reserved";
+  } catch {
+    return "unavailable";
+  }
 }
 
 const WORKER_START_TIME = Date.now();
@@ -124,7 +288,11 @@ export async function verifyUnlockToken(
 export function isReservedDashboardRoute(pathname: string): boolean {
   return (
     pathname.startsWith("/_next") ||
-    pathname.startsWith("/api") ||
+    pathname === "/api" ||
+    pathname.startsWith("/api/") ||
+    pathname === "/login" ||
+    pathname === "/auth" ||
+    pathname.startsWith("/auth/") ||
     pathname === "/links" ||
     pathname.startsWith("/links/") ||
     pathname === "/bio" ||
@@ -203,8 +371,10 @@ export default {
     const pathname = url.pathname;
     const hostname = url.hostname.toLowerCase();
 
-    // 1. Health Probe & Cache Purge Endpoint (BUG_0006)
-    if (pathname === "/_health" || pathname === "/api/health") {
+    // 1. Worker-internal Health Probe & Cache Purge Endpoint (BUG_0006)
+    // /api/health belongs to the dashboard's standardized ecosystem health
+    // contract and is proxied with the other API routes below.
+    if (pathname === "/_health") {
       return handleWorkerHealthCheck(env, WORKER_START_TIME);
     }
 
@@ -278,18 +448,46 @@ export default {
     }
 
     // 4. Reserved Dashboard & API Routes (Partition from shortlink resolver - BUG_0002)
-    if (isReservedDashboardRoute(pathname)) {
+    if (pathname === "/" || isReservedDashboardRoute(pathname)) {
       const dashboardOrigin =
         env.DASHBOARD_ORIGIN ||
-        (hostname.startsWith("staging")
-          ? "https://staging.sunshade-links-dashboard.pages.dev"
-          : "https://sunshade-links-dashboard.pages.dev");
+        (hostname.startsWith("staging") || hostname.includes("-stag")
+          ? "https://staging.sunshade-links.pages.dev"
+          : "https://sunshade-links.pages.dev");
       const originUrl = new URL(request.url);
       const target = new URL(dashboardOrigin);
+      const originalUrl = new URL(request.url);
       originUrl.protocol = target.protocol;
       originUrl.host = target.host;
       originUrl.port = target.port;
-      return fetch(new Request(originUrl.toString(), request));
+
+      // Preserve the public vanity host for dashboard auth decisions. Without
+      // this, Pages sees only its own host and cannot use the shared SunShade
+      // cookie-domain SSO return path.
+      const proxyHeaders = new Headers(request.headers);
+      proxyHeaders.delete("x-forwarded-host");
+      proxyHeaders.delete("x-forwarded-proto");
+      proxyHeaders.delete("x-links-original-host");
+      proxyHeaders.delete("x-links-original-proto");
+      const isPlatformHost = hostname === "sunshade.icu" || hostname.endsWith(".sunshade.icu");
+      if (isPlatformHost) {
+        proxyHeaders.set("x-forwarded-host", originalUrl.host);
+        proxyHeaders.set("x-forwarded-proto", originalUrl.protocol.replace(":", ""));
+        proxyHeaders.set("x-links-original-host", originalUrl.host);
+        proxyHeaders.set("x-links-original-proto", originalUrl.protocol.replace(":", ""));
+      }
+      const hasBody = request.method !== "GET" && request.method !== "HEAD" && request.body !== null;
+      const proxyInit: RequestInit & { duplex?: "half" } = {
+        method: request.method,
+        headers: proxyHeaders,
+        redirect: "manual",
+      };
+      if (hasBody) {
+        proxyInit.body = request.body;
+        proxyInit.duplex = "half";
+      }
+
+      return fetch(new Request(originUrl.toString(), proxyInit));
     }
 
     // 5. Rate Limiting Check
@@ -311,7 +509,7 @@ export default {
     // 6. Slug Parsing: GET /:slug or GET /:slug/:channel
     const segments = pathname.split("/").filter(Boolean);
     if (segments.length === 0) {
-      return Response.redirect("https://sunshade.icu", 302);
+      return Response.redirect(`${url.origin}/links`, 302);
     }
 
     const slug = segments[0];
@@ -344,7 +542,7 @@ export default {
       try {
         let queryUrl = `${env.SUPABASE_URL}/rest/v1/short_links?slug=eq.${encodeURIComponent(
           slug
-        )}&is_active=eq.true&select=id,tenant_id,slug,destination_url,is_active,expires_at,click_limit,password_hash,channel_tag,trust_score,trust_flags&limit=1`;
+        )}&is_active=eq.true&select=id,tenant_id,slug,destination_url,is_active,expires_at,click_limit,is_password_protected,channel_tag,trust_score,trust_flags&limit=1`;
 
         if (customDomain) {
           queryUrl += `&tenant_id=eq.${encodeURIComponent(customDomain.tenant_id)}`;
@@ -382,6 +580,34 @@ export default {
       }
     }
 
+    if (linkRecord?.is_password_protected && !linkRecord.password_hash && env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const secretRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/short_link_secrets?link_id=eq.${encodeURIComponent(linkRecord.id)}&select=password_hash&limit=1`,
+          {
+            headers: {
+              apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+              Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+              "Accept-Profile": "links",
+            },
+          }
+        );
+        if (secretRes.ok) {
+          const secretRows = (await secretRes.json()) as Array<{ password_hash?: string }>;
+          linkRecord.password_hash = secretRows?.[0]?.password_hash || null;
+        }
+      } catch {
+        linkRecord.password_hash = null;
+      }
+    }
+
+    if (linkRecord?.is_password_protected && !linkRecord.password_hash) {
+      return new Response("Link password configuration unavailable", {
+        status: 500,
+        headers: { "Content-Type": "text/plain" },
+      });
+    }
+
     // Double-check custom domain isolation
     if (customDomain && linkRecord && linkRecord.tenant_id !== customDomain.tenant_id) {
       linkRecord = null;
@@ -408,30 +634,12 @@ export default {
     }
 
     if (linkRecord.click_limit != null && linkRecord.click_limit > 0) {
-      const clickCountKey = `clicks:${linkRecord.id}`;
-      let currentClicks = 0;
-      if (env.LINKS_KV) {
-        try {
-          const countStr = await env.LINKS_KV.get(clickCountKey);
-          currentClicks = countStr ? parseInt(countStr, 10) : 0;
-        } catch (kvErr) {
-          console.warn("KV counter read failure for click limit check:", kvErr);
-          currentClicks = 0;
-        }
-      }
-      if (currentClicks >= linkRecord.click_limit) {
+      const currentClicks = await getClickCount(env, linkRecord.id, linkRecord.click_limit);
+      if (currentClicks !== null && currentClicks >= linkRecord.click_limit) {
         return new Response("Link Click Limit Exceeded (410 Gone)", {
           status: 410,
           headers: { "Content-Type": "text/plain" },
         });
-      }
-      // Atomically reserve the click count in KV before redirecting (BUG_0001)
-      if (env.LINKS_KV) {
-        try {
-          await env.LINKS_KV.put(clickCountKey, String(currentClicks + 1));
-        } catch (kvPutErr) {
-          console.warn("KV counter update failure:", kvPutErr);
-        }
       }
     }
 
@@ -554,6 +762,23 @@ export default {
 
     if (channelTag && !destObj.searchParams.has("channel")) {
       destObj.searchParams.set("channel", channelTag);
+    }
+
+    if (linkRecord.click_limit != null && linkRecord.click_limit > 0) {
+      // Atomically reserve the click count before redirecting (BUG_0001)
+      const reservation = await reserveClick(env, linkRecord.id, linkRecord.click_limit);
+      if (reservation === "exceeded") {
+        return new Response("Link Click Limit Exceeded (410 Gone)", {
+          status: 410,
+          headers: { "Content-Type": "text/plain" },
+        });
+      }
+      if (reservation !== "reserved") {
+        return new Response("Click limit enforcement unavailable", {
+          status: 503,
+          headers: { "Content-Type": "text/plain" },
+        });
+      }
     }
 
     // 14. Non-blocking Telemetry Enqueue
