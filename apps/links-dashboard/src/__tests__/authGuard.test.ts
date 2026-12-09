@@ -106,6 +106,54 @@ describe("authenticateRequest", () => {
     expect(eq).not.toHaveBeenCalledWith("api_key", key);
   });
 
+  it("respects member API key restriction in tenant metadata and rejects soft-deleted tenants", async () => {
+    const supabaseModule = await import("../lib/supabase");
+
+    const buildQuery = (data: Record<string, unknown>) => {
+      const query: any = {
+        schema: vi.fn().mockReturnThis(),
+        from: vi.fn().mockReturnThis(),
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        single: vi.fn().mockResolvedValue({ data, error: null }),
+      };
+      return query;
+    };
+
+    vi.spyOn(supabaseModule, "getServiceSupabase").mockReturnValueOnce(
+      buildQuery({
+        id: "2f43f927-7791-4d82-a8ba-3f4f7b93c4fd",
+        slug: "pym-energy",
+        metadata: { api_key_role: "member" },
+        deleted_at: null,
+      })
+    );
+
+    const memberAuth = await authenticateRequest(
+      new Request("https://links.sunshade.icu/api/v1/links", {
+        headers: { Authorization: "Bearer tk_live_member_scoped" },
+      })
+    );
+    expect(memberAuth.role).toBe("member");
+
+    vi.spyOn(supabaseModule, "getServiceSupabase").mockReturnValueOnce(
+      buildQuery({
+        id: "2f43f927-7791-4d82-a8ba-3f4f7b93c4fd",
+        slug: "pym-energy",
+        metadata: {},
+        deleted_at: "2026-12-01T00:00:00Z",
+      })
+    );
+
+    await expect(
+      authenticateRequest(
+        new Request("https://links.sunshade.icu/api/v1/links", {
+          headers: { Authorization: "Bearer tk_live_deleted_tenant" },
+        })
+      )
+    ).rejects.toThrow(AuthError);
+  });
+
   it("extracts JWTs from Supabase base64url-encoded session cookies", async () => {
     const accessToken = "header.payload.signature";
     const getUser = vi.fn().mockResolvedValue({

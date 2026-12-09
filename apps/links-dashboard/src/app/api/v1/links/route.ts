@@ -31,6 +31,16 @@ const CreateLinkSchema = z.object({
 });
 
 
+function destinationsMatch(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return false;
+  }
+}
+
 function isReservedSlug(slug: string): boolean {
   const normalized = slug.toLowerCase();
   return ["api", "login", "auth", "links", "bio", "_next"].includes(normalized) || normalized.startsWith("@");
@@ -168,7 +178,7 @@ export async function POST(request: NextRequest) {
       const { data: directRow, error: directError } = await supabase
         .schema("links" as any)
         .from("short_links")
-        .select("id, trust_score, trust_flags, is_password_protected")
+        .select("id, destination_url, trust_score, trust_flags, is_password_protected")
         .eq("tenant_id", auth.tenantId)
         .eq("slug", payload.slug)
         .eq("channel_tag", "direct")
@@ -180,6 +190,10 @@ export async function POST(request: NextRequest) {
       inheritedDirect = directRow;
     }
 
+    const inheritsDestinationTrust = Boolean(
+      inheritedDirect && destinationsMatch(inheritedDirect.destination_url, payload.destination_url)
+    );
+
     const insertPayload: Record<string, unknown> = {
       tenant_id: auth.tenantId,
       slug: payload.slug,
@@ -189,8 +203,8 @@ export async function POST(request: NextRequest) {
       click_limit: payload.click_limit ?? null,
       expires_at: payload.expires_at ?? null,
       is_active: payload.is_active,
-      trust_score: inheritedDirect?.trust_score ?? 100,
-      trust_flags: inheritedDirect?.trust_flags ?? {},
+      trust_score: inheritsDestinationTrust ? (inheritedDirect.trust_score ?? 100) : 100,
+      trust_flags: inheritsDestinationTrust ? (inheritedDirect.trust_flags ?? {}) : {},
       is_password_protected: Boolean(payload.password || inheritedDirect?.is_password_protected),
     };
     if (payload.description) {

@@ -199,6 +199,59 @@ describe("Links API Endpoints", () => {
       expect(json.success).toBe(true);
       expect(json.data.slug).toBe("new-slug");
     });
+
+    it("does not inherit degraded direct trust fields when a channel overrides destination_url", async () => {
+      vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
+        tenantId: "ten_test",
+        userId: "usr_test",
+        role: "admin",
+        authType: "api_key",
+      });
+
+      const insertSpy = vi.fn().mockReturnThis();
+      const mockQueryBuilder = {
+        schema: vi.fn().mockReturnThis(),
+        from: vi.fn().mockReturnThis(),
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockResolvedValue({ data: [], error: null }),
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: {
+            id: "direct-1",
+            destination_url: "https://degraded.example.com/old",
+            trust_score: 40,
+            trust_flags: { INSECURE_HTTP_PROTOCOL: true },
+            is_password_protected: false,
+          },
+          error: null,
+        }),
+        insert: insertSpy,
+        single: vi.fn().mockResolvedValue({
+          data: { id: "chan-qr", slug: "promo", channel_tag: "qr", destination_url: "https://clean.example.com/new" },
+          error: null,
+        }),
+      };
+
+      vi.spyOn(supabaseModule, "getServiceSupabase").mockReturnValue(mockQueryBuilder as any);
+
+      const req = new NextRequest("https://links.sunshade.icu/api/v1/links", {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "promo",
+          channel_tag: "qr",
+          destination_url: "https://clean.example.com/new",
+        }),
+      });
+
+      const res = await createLink(req);
+      expect(res.status).toBe(201);
+      expect(insertSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trust_score: 100,
+          trust_flags: {},
+        })
+      );
+    });
   });
 
   describe("PATCH & DELETE /api/v1/links/[id]", () => {

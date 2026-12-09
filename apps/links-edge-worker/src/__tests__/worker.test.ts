@@ -532,7 +532,7 @@ describe("Worker Fetch Handler", () => {
     expect(await res.text()).toContain("Click limit enforcement unavailable");
   });
 
-  it("does not import stale legacy KV counts into a new Durable Object counter", async () => {
+  it("seeds ClickCounter once from legacy KV counts on rollout so exhausted links stay blocked", async () => {
     const stored = new Map<string, number>();
     const state = {
       storage: {
@@ -547,16 +547,40 @@ describe("Worker Fetch Handler", () => {
       if (key === "clicks:lnk_seed") return Promise.resolve("3");
       return Promise.resolve(null);
     });
-    const counter = new ClickCounter(state as any);
+    const counter = new ClickCounter(state as any, mockEnv);
 
-    const res = await counter.fetch(new Request("https://click-counter.internal/", {
+    const res1 = await counter.fetch(new Request("https://click-counter.internal/", {
       method: "POST",
       body: JSON.stringify({ action: "reserve", limit: 4, linkId: "lnk_seed" }),
     }));
+    expect(res1.status).toBe(200);
+    expect(await res1.json()).toEqual({ allowed: true, count: 4 });
+    expect(stored.get("count")).toBe(4);
 
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ allowed: true, count: 1 });
-    expect(stored.get("count")).toBe(1);
+    // Subsequent request is rejected using persisted DO storage without re-reading KV
+    const res2 = await counter.fetch(new Request("https://click-counter.internal/", {
+      method: "POST",
+      body: JSON.stringify({ action: "peek", limit: 4, linkId: "lnk_seed" }),
+    }));
+    expect(res2.status).toBe(200);
+    expect(await res2.json()).toEqual({ allowed: false, count: 4 });
+    expect(mockEnv.LINKS_KV.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("redirects auth-prefixed shortlinks like /author-guide instead of proxying to the dashboard", async () => {
+    const cachedRecord: CachedLinkRecord = {
+      id: "lnk_author_guide",
+      tenant_id: "ten_1",
+      slug: "author-guide",
+      destination_url: "https://example.com/guides/author",
+      is_active: true,
+      trust_score: 95,
+    };
+    (mockEnv.LINKS_KV.get as any).mockResolvedValue(cachedRecord);
+
+    const res = await worker.fetch(new Request("https://links.sunshade.icu/author-guide"), mockEnv, mockCtx);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://example.com/guides/author");
   });
 
   it("enforces rate limits on repeated failed password attempts (SEC_0003)", async () => {

@@ -154,6 +154,13 @@ jobs:
           LINKS_EDGE_URL: https://links-stag.sunshade.icu
           NEXT_PUBLIC_LINKS_EDGE_URL: https://links-stag.sunshade.icu
 
+      - name: Ensure Pages Node Compatibility (Staging)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/staging'
+        run: node scripts/provision-cloudflare.mjs --pages-compat-only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
       - name: Deploy Dashboard to Cloudflare Pages (Staging)
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/staging'
         uses: cloudflare/wrangler-action@v3
@@ -215,6 +222,13 @@ jobs:
           MASTER_API_KEY: ${{ secrets.MASTER_API_KEY }}
           LINKS_EDGE_URL: https://links.sunshade.icu
           NEXT_PUBLIC_LINKS_EDGE_URL: https://links.sunshade.icu
+
+      - name: Ensure Pages Node Compatibility (Production)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: node scripts/provision-cloudflare.mjs --pages-compat-only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       - name: Deploy Dashboard to Cloudflare Pages (Production)
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
