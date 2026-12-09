@@ -17,6 +17,9 @@
  *   CLOUDFLARE_ZONE_ID     - Zone ID for sunshade.icu (auto-discovered if omitted)
  */
 
+import { pathToFileURL } from 'node:url';
+import { reconcilePagesProjectCompatibility } from './cloudflare-pages-compat.mjs';
+
 const CF_API = 'https://api.cloudflare.com/client/v4';
 const PAGES_PROJECT_NAME = 'sunshade-links';
 const WORKER_SERVICE_PROD = 'sunshade-links';
@@ -26,17 +29,14 @@ const STAGING_DOMAIN = 'links-stag.sunshade.icu';
 const LEGACY_STAGING_DOMAIN = 'staging-links.sunshade.icu';
 const ROOT_ZONE = 'sunshade.icu';
 
-const apiToken = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
-const accountId = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
-
-if (!apiToken || !accountId) {
-  console.error('Error: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be set.');
-  console.error('Export both variables and re-run: node scripts/provision-cloudflare.mjs');
-  process.exitCode = 1;
-  process.exit(1);
+function getCredentials(overrides = {}) {
+  const apiToken = (overrides.apiToken ?? process.env.CLOUDFLARE_API_TOKEN ?? '').trim();
+  const accountId = (overrides.accountId ?? process.env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
+  return { apiToken, accountId };
 }
 
-async function cfRequest(path, options = {}) {
+async function cfRequest(path, options = {}, creds) {
+  const { apiToken } = getCredentials(creds);
   const res = await fetch(`${CF_API}${path}`, {
     ...options,
     headers: {
@@ -57,6 +57,7 @@ function parseErrorMessage(payload, defaultMsg) {
 }
 
 async function verifyAuth() {
+  const { accountId } = getCredentials();
   console.log('[cf:provision] Verifying Cloudflare API token credentials...');
 
   let verify = await cfRequest(`/accounts/${accountId}/tokens/verify`);
@@ -112,6 +113,7 @@ async function resolveZoneId() {
 }
 
 async function ensureKvNamespace(title) {
+  const { accountId } = getCredentials();
   const list = await cfRequest(`/accounts/${accountId}/storage/kv/namespaces?per_page=100`);
   if (!list.ok) {
     const detail = parseErrorMessage(list.payload, `HTTP ${list.status}`);
@@ -148,6 +150,7 @@ async function ensureKvNamespace(title) {
 }
 
 async function ensureQueue(queueName) {
+  const { accountId } = getCredentials();
   const list = await cfRequest(`/accounts/${accountId}/queues`);
   if (!list.ok) {
     const detail = parseErrorMessage(list.payload, `HTTP ${list.status}`);
@@ -183,34 +186,18 @@ async function ensureQueue(queueName) {
   return created.payload.result;
 }
 
-async function ensurePagesProject(projectName) {
-  const existing = await cfRequest(`/accounts/${accountId}/pages/projects/${projectName}`);
-  if (existing.ok) {
-    console.log(`[cf:provision] Pages project "${projectName}" already exists.`);
-    return existing.payload.result;
-  }
-
-  const created = await cfRequest(`/accounts/${accountId}/pages/projects`, {
-    method: 'POST',
-    body: JSON.stringify({
-      name: projectName,
-      production_branch: 'main',
-    }),
+export async function ensurePagesProject(projectName, creds) {
+  const { accountId } = getCredentials(creds);
+  return reconcilePagesProjectCompatibility({
+    projectName,
+    accountId,
+    cfRequest: (path, options = {}) => cfRequest(path, options, creds),
+    parseErrorMessage,
   });
-
-  if (!created.ok) {
-    const detail = parseErrorMessage(created.payload, `HTTP ${created.status}`);
-    throw new Error(
-      `Failed to create Pages project "${projectName}": ${detail}.\n` +
-      `  -> Ensure token has "Account > Cloudflare Pages > Edit" permission.`
-    );
-  }
-
-  console.log(`[cf:provision] Created Pages project "${projectName}".`);
-  return created.payload.result;
 }
 
 async function detachPagesDomainIfPresent(projectName, domainName) {
+  const { accountId } = getCredentials();
   const list = await cfRequest(`/accounts/${accountId}/pages/projects/${projectName}/domains`);
   const existing = list.ok && Array.isArray(list.payload.result)
     ? list.payload.result.find((d) => d.name === domainName)
@@ -237,6 +224,7 @@ async function removeCnameIfPresent(zoneId, hostname) {
 }
 
 async function ensureWorkerDomain(hostname, serviceName, environment, zoneId) {
+  const { accountId } = getCredentials();
   const list = await cfRequest(`/accounts/${accountId}/workers/domains`);
   const existing = list.ok && Array.isArray(list.payload.result)
     ? list.payload.result.find((d) => d.hostname === hostname)
@@ -266,7 +254,22 @@ async function ensureWorkerDomain(hostname, serviceName, environment, zoneId) {
 }
 
 async function main() {
+  const { apiToken, accountId } = getCredentials();
+  if (!apiToken || !accountId) {
+    console.error('Error: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be set.');
+    console.error('Export both variables and re-run: node scripts/provision-cloudflare.mjs');
+    process.exitCode = 1;
+    process.exit(1);
+  }
+
+  const pagesCompatOnly = process.argv.includes('--pages-compat-only');
   console.log('[cf:provision] Starting SunShade Links Cloudflare provisioning...');
+
+  if (pagesCompatOnly) {
+    await ensurePagesProject(PAGES_PROJECT_NAME);
+    console.log('[cf:provision] Pages Node compatibility verified.');
+    return;
+  }
 
   // 1. Verify API Token & Account access
   await verifyAuth();
@@ -306,7 +309,9 @@ async function main() {
   console.log('[cf:provision] SunShade Links Cloudflare infrastructure successfully provisioned.');
 }
 
-main().catch((err) => {
-  console.error(`[cf:provision] Provisioning failed:\n${err.message}`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(`[cf:provision] Provisioning failed:\n${err.message}`);
+    process.exitCode = 1;
+  });
+}

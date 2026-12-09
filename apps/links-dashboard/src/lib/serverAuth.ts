@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies, headers } from 'next/headers';
 import { getSupabaseAuthCookieName } from './supabaseAuthCookie';
+export { sanitizeNextPath } from './nextPath';
 
 function requiredEnv(name: string): string {
   return process.env[name] || '';
@@ -57,12 +58,6 @@ export async function createAuthServerClient() {
       },
     }
   );
-}
-
-export function sanitizeNextPath(next: string | null, fallback = '/links'): string {
-  if (!next) return fallback;
-  if (next.startsWith('/') && !next.startsWith('//') && !next.includes('://') && !next.includes(String.fromCharCode(92))) return next;
-  return fallback;
 }
 
 export function getHubLoginUrl(returnTo: string, host?: string): string {

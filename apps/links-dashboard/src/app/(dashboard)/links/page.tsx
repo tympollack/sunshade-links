@@ -113,6 +113,7 @@ export default function LinksListingPage() {
       setSlug("");
       setTitle("");
       setDestination("");
+      setPassword("");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Create failed");

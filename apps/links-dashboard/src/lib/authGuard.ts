@@ -207,15 +207,23 @@ async function verifyApiKey(apiKey: string): Promise<AuthContext> {
     const { data: tenant, error } = await supabase
       .schema("tracker" as any)
       .from("tenants")
-      .select("id, slug")
+      .select("id, slug, metadata, deleted_at")
       .eq("api_key_hash", apiKeyHash)
       .single();
 
-    if (!error && tenant) {
+    if (!error && tenant && !tenant.deleted_at) {
+      // tracker.tenants has no `role` column; workspace API keys are admin-scoped
+      // unless explicitly restricted via tenant metadata.
+      const metadata = (tenant.metadata && typeof tenant.metadata === "object"
+        ? tenant.metadata
+        : {}) as Record<string, unknown>;
+      const configuredRole = metadata.api_key_role ?? metadata.role;
+      const role: "admin" | "member" = configuredRole === "member" ? "member" : "admin";
+
       return {
         tenantId: tenant.id,
         userId: `usr_${tenant.slug || tenant.id}`,
-        role: "admin",
+        role,
         authType: "api_key",
       };
     }

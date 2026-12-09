@@ -42,7 +42,56 @@ interface ClickCounterResponse {
 }
 
 export class ClickCounter {
-  constructor(private readonly state: DurableObjectState) {}
+  constructor(
+    private readonly state: DurableObjectState,
+    private readonly env?: Env
+  ) {}
+
+  private async readSeedCount(linkId: string): Promise<number> {
+    let kvCount = 0;
+    if (this.env?.LINKS_KV) {
+      const countStr = await this.env.LINKS_KV.get(`clicks:${linkId}`);
+      if (countStr) {
+        const parsed = parseInt(countStr, 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          kvCount = parsed;
+        }
+      }
+    }
+
+    let dbCount = 0;
+    if (this.env?.SUPABASE_URL && this.env?.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const countRes = await fetch(
+          `${this.env.SUPABASE_URL}/rest/v1/link_clicks?link_id=eq.${encodeURIComponent(linkId)}&select=id`,
+          {
+            method: "HEAD",
+            headers: {
+              apikey: this.env.SUPABASE_SERVICE_ROLE_KEY,
+              Authorization: `Bearer ${this.env.SUPABASE_SERVICE_ROLE_KEY}`,
+              "Accept-Profile": "links",
+              Prefer: "count=exact",
+              Range: "0-0",
+            },
+          }
+        );
+        if (countRes.ok) {
+          const contentRange = countRes.headers.get("content-range") || "";
+          const totalMatch = contentRange.match(/\/(\d+)$/);
+          if (totalMatch) {
+            const parsed = parseInt(totalMatch[1], 10);
+            if (Number.isFinite(parsed) && parsed > 0) {
+              dbCount = parsed;
+            }
+          }
+        }
+      } catch {
+        // Fall back to KV seed count if Supabase is unreachable during DO initialization
+      }
+    }
+
+    return Math.max(kvCount, dbCount);
+  }
 
   async fetch(request: Request): Promise<Response> {
     if (request.method !== "POST") {
@@ -63,7 +112,22 @@ export class ClickCounter {
       return new Response("Invalid counter request", { status: 400 });
     }
 
-    let count = (await this.state.storage.get<number>("count")) ?? 0;
+    let count: number;
+    try {
+      const loadOrSeed = async () => {
+        const existing = await this.state.storage.get<number>("count");
+        if (existing !== undefined) return existing;
+
+        const seed = await this.readSeedCount(linkId);
+        await this.state.storage.put("count", seed);
+        return seed;
+      };
+      count = typeof this.state.blockConcurrencyWhile === "function"
+        ? await this.state.blockConcurrencyWhile(loadOrSeed)
+        : await loadOrSeed();
+    } catch {
+      return new Response("Click counter initialization unavailable", { status: 503 });
+    }
 
     if (count >= limit) {
       return Response.json({ allowed: false, count } satisfies ClickCounterResponse);
@@ -224,9 +288,11 @@ export async function verifyUnlockToken(
 export function isReservedDashboardRoute(pathname: string): boolean {
   return (
     pathname.startsWith("/_next") ||
-    pathname.startsWith("/api") ||
+    pathname === "/api" ||
+    pathname.startsWith("/api/") ||
     pathname === "/login" ||
-    pathname.startsWith("/auth") ||
+    pathname === "/auth" ||
+    pathname.startsWith("/auth/") ||
     pathname === "/links" ||
     pathname.startsWith("/links/") ||
     pathname === "/bio" ||
@@ -410,17 +476,18 @@ export default {
         proxyHeaders.set("x-links-original-host", originalUrl.host);
         proxyHeaders.set("x-links-original-proto", originalUrl.protocol.replace(":", ""));
       }
-      const proxyBody =
-        request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
+      const hasBody = request.method !== "GET" && request.method !== "HEAD" && request.body !== null;
+      const proxyInit: RequestInit & { duplex?: "half" } = {
+        method: request.method,
+        headers: proxyHeaders,
+        redirect: "manual",
+      };
+      if (hasBody) {
+        proxyInit.body = request.body;
+        proxyInit.duplex = "half";
+      }
 
-      return fetch(
-        new Request(originUrl.toString(), {
-          method: request.method,
-          headers: proxyHeaders,
-          body: proxyBody,
-          redirect: "manual",
-        })
-      );
+      return fetch(new Request(originUrl.toString(), proxyInit));
     }
 
     // 5. Rate Limiting Check
