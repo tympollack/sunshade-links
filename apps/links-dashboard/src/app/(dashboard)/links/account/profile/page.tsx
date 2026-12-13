@@ -55,7 +55,7 @@ export default function ProfilePage() {
       <main className="mx-auto flex min-h-[60vh] max-w-2xl flex-col items-center justify-center p-6 text-center">
         <h1 className="text-2xl font-bold text-white">Sign in to view your profile</h1>
         <p className="mt-3 text-sm text-slate-400">Profiles use the authenticated SunShade SSO session. No local or fallback identity data is shown.</p>
-        <Link href="/login?next=/profile" className="mt-6 rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-amber-400">
+        <Link href="/login?next=/links/account/profile" className="mt-6 rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-amber-400">
           Sign in with SunShade
         </Link>
       </main>
@@ -125,7 +125,7 @@ export default function ProfilePage() {
           <div className="mt-4 grid gap-2">
             <Link href="/links" className="rounded-lg border border-slate-800 px-3 py-2 text-sm text-slate-200 hover:border-amber-500/40 hover:text-amber-300">Open link dashboard</Link>
             <Link href="/bio" className="rounded-lg border border-slate-800 px-3 py-2 text-sm text-slate-200 hover:border-amber-500/40 hover:text-amber-300">Open bio page builder</Link>
-            <Link href="/settings" className="rounded-lg border border-slate-800 px-3 py-2 text-sm text-slate-200 hover:border-amber-500/40 hover:text-amber-300">Open Links settings</Link>
+            <Link href="/links/account/settings" className="rounded-lg border border-slate-800 px-3 py-2 text-sm text-slate-200 hover:border-amber-500/40 hover:text-amber-300">Open Links settings</Link>
           </div>
         </GlassCard>
       </div>

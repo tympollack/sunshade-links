@@ -88,13 +88,41 @@ describe("Worker Fetch Handler", () => {
 
 
   it("classifies exact dashboard segments without capturing lookalike shortlink slugs", () => {
-    expect(isReservedDashboardRoute("/profile")).toBe(true);
-    expect(isReservedDashboardRoute("/settings")).toBe(true);
+    expect(isReservedDashboardRoute("/links/account/profile")).toBe(true);
+    expect(isReservedDashboardRoute("/links/account/settings")).toBe(true);
     expect(isReservedDashboardRoute("/links/launch")).toBe(true);
     expect(isReservedDashboardRoute("/auth/callback")).toBe(true);
+    expect(isReservedDashboardRoute("/sunshade-logo.svg")).toBe(true);
     expect(isReservedDashboardRoute("/author-guide")).toBe(false);
+    expect(isReservedDashboardRoute("/profile")).toBe(false);
+    expect(isReservedDashboardRoute("/settings")).toBe(false);
     expect(isReservedDashboardRoute("/profiled-campaign")).toBe(false);
     expect(isReservedDashboardRoute("/settings-launch")).toBe(false);
+    expect(isReservedDashboardRoute("/launch/email.v2")).toBe(false);
+  });
+
+
+  it("resolves legacy dotted channel tags instead of proxying them as assets", async () => {
+    const cachedRecord: CachedLinkRecord = {
+      id: "lnk_dotted_channel",
+      tenant_id: "ten_456",
+      slug: "launch",
+      channel_tag: "email.v2",
+      destination_url: "https://example.com/newsletter-v2",
+      is_active: true,
+      trust_score: 95,
+    };
+    (mockEnv.LINKS_KV.get as any).mockResolvedValue(cachedRecord);
+
+    const res = await worker.fetch(
+      new Request("https://links.sunshade.icu/launch/email.v2"),
+      mockEnv,
+      mockCtx
+    );
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://example.com/newsletter-v2?channel=email.v2");
+    expect(mockEnv.LINKS_KV.get).toHaveBeenCalledWith("slug:links.sunshade.icu:launch:email.v2", { type: "json" });
   });
 
   it("enforces rate limit and responds with 429", async () => {

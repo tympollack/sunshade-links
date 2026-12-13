@@ -20,8 +20,8 @@ export function SiteHeader() {
           <Link href="/links" className="inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap px-1 hover:text-slate-100">Dashboard</Link>
           {!loading && session ? (
             <>
-              <Link href="/profile" className="inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap px-1 hover:text-slate-100">Profile</Link>
-              <Link href="/settings" className="inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap px-1 hover:text-slate-100">Settings</Link>
+              <Link href="/links/account/profile" className="inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap px-1 hover:text-slate-100">Profile</Link>
+              <Link href="/links/account/settings" className="inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap px-1 hover:text-slate-100">Settings</Link>
               <button type="button" onClick={() => void signOut()} className="min-h-8 rounded-md border border-slate-700 px-3 text-slate-200 hover:border-slate-500">
                 Sign out
               </button>

@@ -14,7 +14,11 @@ export function useLinksPreferences() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    setPreferences(parseStoredLinksPreferences(window.localStorage.getItem(LINKS_PREFERENCES_STORAGE_KEY)));
+    try {
+      setPreferences(parseStoredLinksPreferences(window.localStorage.getItem(LINKS_PREFERENCES_STORAGE_KEY)));
+    } catch {
+      setPreferences(DEFAULT_LINKS_PREFERENCES);
+    }
     setLoaded(true);
   }, []);
 

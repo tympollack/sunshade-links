@@ -77,7 +77,7 @@ describe("Links API Endpoints", () => {
     });
 
 
-    it("rejects slugs reserved for profile and settings dashboard routes", async () => {
+    it("rejects slugs reserved for dashboard routing", async () => {
       vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
         tenantId: "ten_test",
         userId: "usr_test",
@@ -85,7 +85,7 @@ describe("Links API Endpoints", () => {
         authType: "api_key",
       });
 
-      for (const slug of ["profile", "settings"]) {
+      for (const slug of ["api", "links", "bio", "login"]) {
         const req = new NextRequest("https://links.sunshade.icu/api/v1/links", {
           method: "POST",
           body: JSON.stringify({
@@ -279,6 +279,25 @@ describe("Links API Endpoints", () => {
   });
 
   describe("PATCH & DELETE /api/v1/links/[id]", () => {
+
+    it("rejects dotted channel tags on update to match the creation contract", async () => {
+      vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
+        tenantId: "ten_test",
+        userId: "usr_test",
+        role: "admin",
+        authType: "api_key",
+      });
+
+      const req = new NextRequest("https://links.sunshade.icu/api/v1/links/lnk-1", {
+        method: "PATCH",
+        body: JSON.stringify({ channel_tag: "email.v2" }),
+      });
+      const res = await updateLink(req, { params: Promise.resolve({ id: "lnk-1" }) });
+      expect(res.status).toBe(400);
+      const json = await res.json();
+      expect(json.details.channel_tag).toBeDefined();
+    });
+
     it("updates link successfully (200)", async () => {
       vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
         tenantId: "ten_test",

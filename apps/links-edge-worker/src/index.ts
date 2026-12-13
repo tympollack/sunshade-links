@@ -289,11 +289,11 @@ export function isStaticAssetPath(pathname: string): boolean {
   const segments = pathname.split("/").filter(Boolean);
   if (segments.length === 0) return false;
 
-  // Well-known files are extensionless by specification, while other public
-  // assets are identified by a dot in their terminal filename. Link slugs are
-  // constrained to alphanumeric characters, underscores, and hyphens, so this
-  // does not reserve any valid user-controlled slug shape.
-  return pathname.startsWith("/.well-known/") || segments[segments.length - 1].includes(".");
+  // Well-known files are extensionless by specification. Root public assets
+  // are identified by a dot in a single-segment filename; multi-segment paths
+  // remain available to the shortlink/channel resolver because legacy channel
+  // tags may contain dots even though new tags are constrained.
+  return pathname.startsWith("/.well-known/") || (segments.length === 1 && segments[0].includes("."));
 }
 
 const RESERVED_DASHBOARD_SEGMENTS = new Set([
@@ -303,8 +303,6 @@ const RESERVED_DASHBOARD_SEGMENTS = new Set([
   "auth",
   "links",
   "bio",
-  "profile",
-  "settings",
 ]);
 
 export function isReservedDashboardRoute(pathname: string): boolean {

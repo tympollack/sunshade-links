@@ -47,7 +47,7 @@ export default function SettingsPage() {
       <main className="mx-auto flex min-h-[60vh] max-w-2xl flex-col items-center justify-center p-6 text-center">
         <h1 className="text-2xl font-bold text-white">Sign in to manage settings</h1>
         <p className="mt-3 text-sm text-slate-400">Dashboard preferences are tied to your browser and account session.</p>
-        <Link href="/login?next=/settings" className="mt-6 rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-amber-400">
+        <Link href="/login?next=/links/account/settings" className="mt-6 rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-amber-400">
           Sign in with SunShade
         </Link>
       </main>
@@ -137,7 +137,7 @@ export default function SettingsPage() {
               </div>
             </dl>
             <div className="mt-5 flex flex-wrap gap-2">
-              <Link href="/profile" className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500">View profile</Link>
+              <Link href="/links/account/profile" className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500">View profile</Link>
               <button type="button" onClick={() => void signOut()} className="rounded-lg border border-rose-500/40 px-3 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Sign out</button>
             </div>
           </GlassCard>
