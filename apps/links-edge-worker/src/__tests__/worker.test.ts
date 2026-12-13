@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import worker, { ClickCounter, Env, CachedLinkRecord } from "../index";
+import worker, { ClickCounter, Env, CachedLinkRecord, isReservedDashboardRoute } from "../index";
 
 describe("Worker Fetch Handler", () => {
   let mockEnv: Env;
@@ -38,10 +38,63 @@ describe("Worker Fetch Handler", () => {
     expect(body.service).toBe("links-edge-worker");
   });
 
-  it("returns 404 for static asset bypasses like /favicon.ico", async () => {
-    const req = new Request("https://links.sunshade.icu/favicon.ico");
-    const res = await worker.fetch(req, mockEnv, mockCtx);
-    expect(res.status).toBe(404);
+  it("proxies public static assets to the dashboard instead of resolving them as slugs", async () => {
+    mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockImplementation((input: Request | string | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/sunshade-logo.svg")) {
+        return Promise.resolve(new Response("<svg></svg>", {
+          status: 200,
+          headers: { "content-type": "image/svg+xml" },
+        }));
+      }
+      if (url.endsWith("/favicon.ico")) {
+        return Promise.resolve(new Response("icon", {
+          status: 200,
+          headers: { "content-type": "image/x-icon" },
+        }));
+      }
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    });
+    global.fetch = fetchSpy;
+
+    try {
+      const logoRes = await worker.fetch(
+        new Request("https://links.sunshade.icu/sunshade-logo.svg"),
+        mockEnv,
+        mockCtx
+      );
+      expect(logoRes.status).toBe(200);
+      expect(logoRes.headers.get("content-type")).toContain("image/svg+xml");
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/sunshade-logo.svg" })
+      );
+
+      const iconRes = await worker.fetch(
+        new Request("https://links.sunshade.icu/favicon.ico"),
+        mockEnv,
+        mockCtx
+      );
+      expect(iconRes.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ url: "https://sunshade-links-dashboard.pages.dev/favicon.ico" })
+      );
+      expect(mockEnv.LINKS_KV.get).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+
+  it("classifies exact dashboard segments without capturing lookalike shortlink slugs", () => {
+    expect(isReservedDashboardRoute("/profile")).toBe(true);
+    expect(isReservedDashboardRoute("/settings")).toBe(true);
+    expect(isReservedDashboardRoute("/links/launch")).toBe(true);
+    expect(isReservedDashboardRoute("/auth/callback")).toBe(true);
+    expect(isReservedDashboardRoute("/author-guide")).toBe(false);
+    expect(isReservedDashboardRoute("/profiled-campaign")).toBe(false);
+    expect(isReservedDashboardRoute("/settings-launch")).toBe(false);
   });
 
   it("enforces rate limit and responds with 429", async () => {
@@ -548,23 +601,32 @@ describe("Worker Fetch Handler", () => {
       return Promise.resolve(null);
     });
     const counter = new ClickCounter(state as any, mockEnv);
-
-    const res1 = await counter.fetch(new Request("https://click-counter.internal/", {
-      method: "POST",
-      body: JSON.stringify({ action: "reserve", limit: 4, linkId: "lnk_seed" }),
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn().mockResolvedValue(new Response(null, {
+      status: 200,
+      headers: { "content-range": "0-0/0" },
     }));
-    expect(res1.status).toBe(200);
-    expect(await res1.json()).toEqual({ allowed: true, count: 4 });
-    expect(stored.get("count")).toBe(4);
 
-    // Subsequent request is rejected using persisted DO storage without re-reading KV
-    const res2 = await counter.fetch(new Request("https://click-counter.internal/", {
-      method: "POST",
-      body: JSON.stringify({ action: "peek", limit: 4, linkId: "lnk_seed" }),
-    }));
-    expect(res2.status).toBe(200);
-    expect(await res2.json()).toEqual({ allowed: false, count: 4 });
-    expect(mockEnv.LINKS_KV.get).toHaveBeenCalledTimes(1);
+    try {
+      const res1 = await counter.fetch(new Request("https://click-counter.internal/", {
+        method: "POST",
+        body: JSON.stringify({ action: "reserve", limit: 4, linkId: "lnk_seed" }),
+      }));
+      expect(res1.status).toBe(200);
+      expect(await res1.json()).toEqual({ allowed: true, count: 4 });
+      expect(stored.get("count")).toBe(4);
+
+      // Subsequent request is rejected using persisted DO storage without re-reading KV
+      const res2 = await counter.fetch(new Request("https://click-counter.internal/", {
+        method: "POST",
+        body: JSON.stringify({ action: "peek", limit: 4, linkId: "lnk_seed" }),
+      }));
+      expect(res2.status).toBe(200);
+      expect(await res2.json()).toEqual({ allowed: false, count: 4 });
+      expect(mockEnv.LINKS_KV.get).toHaveBeenCalledTimes(1);
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 
   it("redirects auth-prefixed shortlinks like /author-guide instead of proxying to the dashboard", async () => {

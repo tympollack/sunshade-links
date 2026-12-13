@@ -15,13 +15,17 @@ export function SiteHeader() {
             SunShade <span className="text-amber-400">Links</span>
           </span>
         </Link>
-        <nav className="flex items-center gap-3 text-xs font-mono text-slate-400">
-          <Link href="/" className="hover:text-slate-100">Home</Link>
-          <Link href="/links" className="hover:text-slate-100">Dashboard</Link>
+        <nav className="flex items-center gap-3 overflow-x-auto text-xs font-mono text-slate-400">
+          <Link href="/" className="inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap px-1 hover:text-slate-100">Home</Link>
+          <Link href="/links" className="inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap px-1 hover:text-slate-100">Dashboard</Link>
           {!loading && session ? (
-            <button type="button" onClick={() => void signOut()} className="min-h-8 rounded-md border border-slate-700 px-3 text-slate-200 hover:border-slate-500">
-              Sign out
-            </button>
+            <>
+              <Link href="/profile" className="inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap px-1 hover:text-slate-100">Profile</Link>
+              <Link href="/settings" className="inline-flex min-h-8 min-w-8 items-center justify-center whitespace-nowrap px-1 hover:text-slate-100">Settings</Link>
+              <button type="button" onClick={() => void signOut()} className="min-h-8 rounded-md border border-slate-700 px-3 text-slate-200 hover:border-slate-500">
+                Sign out
+              </button>
+            </>
           ) : (
             <Link href="/login" className="min-h-8 rounded-md bg-amber-500 px-3 py-2 font-semibold text-slate-950 hover:bg-amber-400">
               Sign in

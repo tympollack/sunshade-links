@@ -43,7 +43,7 @@ function destinationsMatch(a?: string | null, b?: string | null): boolean {
 
 function isReservedSlug(slug: string): boolean {
   const normalized = slug.toLowerCase();
-  return ["api", "login", "auth", "links", "bio", "_next"].includes(normalized) || normalized.startsWith("@");
+  return ["api", "login", "auth", "links", "bio", "profile", "settings", "_next"].includes(normalized) || normalized.startsWith("@");
 }
 
 function normalizeOverviewRow(row: any) {

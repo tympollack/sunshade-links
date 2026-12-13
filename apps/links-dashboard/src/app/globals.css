@@ -1,8 +1,13 @@
 @import "tailwindcss";
 
+/* DigitalCanopy ships source-level primitives; include them in the Tailwind v4 scan. */
+@source "../../../../node_modules/@digitalcanopy/ui/src";
+
 :root {
   --color-burnt-orange: #f59e0b;
   --color-charcoal: #090d16;
+  --canopy-skeleton-base: rgba(30, 41, 59, 0.72);
+  --canopy-skeleton-highlight: rgba(245, 158, 11, 0.28);
 }
 
 body {

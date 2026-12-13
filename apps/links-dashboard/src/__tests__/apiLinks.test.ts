@@ -76,6 +76,30 @@ describe("Links API Endpoints", () => {
       expect(json.details.destination_url).toBeDefined();
     });
 
+
+    it("rejects slugs reserved for profile and settings dashboard routes", async () => {
+      vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
+        tenantId: "ten_test",
+        userId: "usr_test",
+        role: "admin",
+        authType: "api_key",
+      });
+
+      for (const slug of ["profile", "settings"]) {
+        const req = new NextRequest("https://links.sunshade.icu/api/v1/links", {
+          method: "POST",
+          body: JSON.stringify({
+            slug,
+            destination_url: "https://example.com/target",
+          }),
+        });
+        const res = await createLink(req);
+        expect(res.status).toBe(400);
+        const json = await res.json();
+        expect(json.error).toContain("reserved for dashboard routing");
+      }
+    });
+
     it("returns 409 when slug already exists for tenant", async () => {
       vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
         tenantId: "ten_test",

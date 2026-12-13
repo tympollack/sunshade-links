@@ -285,19 +285,34 @@ export async function verifyUnlockToken(
   return token === expected;
 }
 
+export function isStaticAssetPath(pathname: string): boolean {
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments.length === 0) return false;
+
+  // Well-known files are extensionless by specification, while other public
+  // assets are identified by a dot in their terminal filename. Link slugs are
+  // constrained to alphanumeric characters, underscores, and hyphens, so this
+  // does not reserve any valid user-controlled slug shape.
+  return pathname.startsWith("/.well-known/") || segments[segments.length - 1].includes(".");
+}
+
+const RESERVED_DASHBOARD_SEGMENTS = new Set([
+  "_next",
+  "api",
+  "login",
+  "auth",
+  "links",
+  "bio",
+  "profile",
+  "settings",
+]);
+
 export function isReservedDashboardRoute(pathname: string): boolean {
+  const firstSegment = pathname.split("/").filter(Boolean)[0] || "";
   return (
-    pathname.startsWith("/_next") ||
-    pathname === "/api" ||
-    pathname.startsWith("/api/") ||
-    pathname === "/login" ||
-    pathname === "/auth" ||
-    pathname.startsWith("/auth/") ||
-    pathname === "/links" ||
-    pathname.startsWith("/links/") ||
-    pathname === "/bio" ||
-    pathname.startsWith("/bio/") ||
-    pathname.startsWith("/@")
+    RESERVED_DASHBOARD_SEGMENTS.has(firstSegment) ||
+    pathname.startsWith("/@") ||
+    isStaticAssetPath(pathname)
   );
 }
 
@@ -424,11 +439,6 @@ export default {
       } catch {
         return new Response(JSON.stringify({ success: false, error: "Purge failed" }), { status: 500 });
       }
-    }
-
-    // 2. Asset & Static Bypasses
-    if (pathname === "/favicon.ico" || pathname === "/robots.txt" || pathname === "/sitemap.xml") {
-      return new Response(null, { status: 404 });
     }
 
     // 3. Custom Hostname Resolution & Isolation (SEC_0002)

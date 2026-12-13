@@ -142,7 +142,7 @@ export function LocalSignInCard({ nextPath, canonicalOriginUrl }: LocalSignInCar
           >
             Use SunShade Hub SSO on {new URL(canonicalOriginUrl).hostname} →
           </a>
-          <Link href="/" className="mt-1 text-center text-xs text-slate-500 hover:text-slate-300">
+          <Link href="/" className="mt-1 inline-flex min-h-8 items-center justify-center text-center text-xs text-slate-300 hover:text-slate-100">
             ← Back to home
           </Link>
         </div>

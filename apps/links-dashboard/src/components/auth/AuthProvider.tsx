@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { clearLinkRowsCache } from '@/lib/linkRowsCache';
 type BrowserSupabaseClient = typeof import('@digitalcanopy/supabase').supabase;
 
 let browserSupabase: BrowserSupabaseClient | null = null;
@@ -54,6 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     await (await getBrowserSupabase()).auth.signOut();
+    clearLinkRowsCache();
     setSession(null);
   }, []);
 
