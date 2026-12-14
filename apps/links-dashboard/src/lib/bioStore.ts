@@ -50,6 +50,16 @@ export interface BioIdentityDefaults {
 
 export const BIO_THEMES: readonly BioTheme[] = ["slate", "midnight", "emerald", "sunset"];
 
+export const BIO_LIMITS = {
+  displayName: 120,
+  tagline: 160,
+  bio: 1000,
+  links: 50,
+  linkId: 80,
+  linkTitle: 120,
+  linkIcon: 40,
+} as const;
+
 const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{1,30}[a-z0-9])$/;
 const RESERVED_USERNAMES = new Set([
   "admin",
@@ -127,19 +137,26 @@ export function sanitizeAvatarOverride(value: unknown): string {
   return url;
 }
 
-export function sanitizeBioLinks(value: unknown): BioLinkItem[] {
+export function sanitizeBioLinks(
+  value: unknown,
+  options: { limit?: number; preserveLengths?: boolean } = {}
+): BioLinkItem[] {
   if (!Array.isArray(value)) return [];
-  return value.slice(0, 50).flatMap((item, index) => {
+  const limit = options.limit ?? BIO_LIMITS.links;
+  const titleLength = options.preserveLengths ? Number.MAX_SAFE_INTEGER : BIO_LIMITS.linkTitle;
+  const idLength = options.preserveLengths ? Number.MAX_SAFE_INTEGER : BIO_LIMITS.linkId;
+  const iconLength = options.preserveLengths ? Number.MAX_SAFE_INTEGER : BIO_LIMITS.linkIcon;
+  return value.slice(0, limit).flatMap((item, index) => {
     if (!item || typeof item !== "object") return [];
     const row = item as Record<string, unknown>;
-    const title = typeof row.title === "string" ? row.title.trim().slice(0, 120) : "";
+    const title = typeof row.title === "string" ? row.title.trim().slice(0, titleLength) : "";
     const url = sanitizeHttpUrl(row.url);
     if (!title || !url) return [];
     return [{
-      id: typeof row.id === "string" && row.id.trim() ? row.id.trim().slice(0, 80) : `lnk-${index + 1}`,
+      id: typeof row.id === "string" && row.id.trim() ? row.id.trim().slice(0, idLength) : `lnk-${index + 1}`,
       title,
       url,
-      icon: typeof row.icon === "string" && row.icon.trim() ? row.icon.trim().slice(0, 40) : undefined,
+      icon: typeof row.icon === "string" && row.icon.trim() ? row.icon.trim().slice(0, iconLength) : undefined,
       isActive: row.isActive !== false,
     }];
   });

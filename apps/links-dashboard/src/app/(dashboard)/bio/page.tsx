@@ -6,6 +6,7 @@ import {
   BioLinkItem,
   BioProfile,
   BIO_THEMES,
+  BIO_LIMITS,
   createEmptyBioProfile,
   isValidBioUsername,
   normalizeBioUsername,
@@ -51,17 +52,36 @@ function isHttpUrl(value: string): boolean {
 
 function validateProfile(profile: BioProfile): string | null {
   if (!isValidBioUsername(profile.username)) {
-    return "Username must be 2-32 lowercase letters, numbers, underscores, or hyphens, and cannot be a reserved route.";
+    return "Username must be 3-32 lowercase letters, numbers, underscores, or hyphens, and cannot be a reserved route.";
   }
   if (!profile.displayName.trim()) return "Display name is required.";
+  if (profile.displayName.trim().length > BIO_LIMITS.displayName) return `Display name must be ${BIO_LIMITS.displayName} characters or fewer.`;
+  if (profile.tagline.trim().length > BIO_LIMITS.tagline) return `Tagline must be ${BIO_LIMITS.tagline} characters or fewer.`;
+  if (profile.bio.trim().length > BIO_LIMITS.bio) return `Bio must be ${BIO_LIMITS.bio} characters or fewer.`;
   if (profile.avatarUrl && !isHttpUrl(profile.avatarUrl)) {
     return "Avatar override must be a valid http(s) URL.";
   }
   if (profile.rssFeedUrl && !isHttpUrl(profile.rssFeedUrl)) {
     return "RSS feed must be a valid http(s) URL.";
   }
-  const invalidLink = profile.links.find((link) => !link.title.trim() || !isHttpUrl(link.url));
-  if (invalidLink) return `Link "${invalidLink.title || "untitled"}" needs a title and valid http(s) URL.`;
+  if (profile.links.length > BIO_LIMITS.links) return `Use ${BIO_LIMITS.links} bio links or fewer.`;
+  const invalidLink = profile.links.find((link) =>
+    !link.title.trim() ||
+    link.title.trim().length > BIO_LIMITS.linkTitle ||
+    !isHttpUrl(link.url) ||
+    link.id.length > BIO_LIMITS.linkId ||
+    (link.icon || "").length > BIO_LIMITS.linkIcon
+  );
+  if (invalidLink) return `Link "${invalidLink.title || "untitled"}" needs a valid title, id, icon, and http(s) URL within the documented limits.`;
+
+  for (const [key, value] of Object.entries(profile.socials || {})) {
+    if (!value) continue;
+    if (key === "email") {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return "Email social link must be a valid email address.";
+    } else if (!isHttpUrl(value)) {
+      return `${key} social link must be a valid http(s) URL.`;
+    }
+  }
   return null;
 }
 
@@ -350,6 +370,7 @@ export default function BioBuilderPage() {
                 <label className="mb-1 block text-xs font-mono text-slate-400">Display Name</label>
                 <input
                   type="text"
+                  maxLength={BIO_LIMITS.displayName}
                   value={profile.displayName}
                   onChange={(event) => updateProfile({ displayName: event.target.value })}
                   className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:border-amber-500 focus:outline-none"
@@ -372,6 +393,7 @@ export default function BioBuilderPage() {
               <label className="mb-1 block text-xs font-mono text-slate-400">Tagline</label>
               <input
                 type="text"
+                maxLength={BIO_LIMITS.tagline}
                 value={profile.tagline}
                 onChange={(event) => updateProfile({ tagline: event.target.value })}
                 className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:border-amber-500 focus:outline-none"
@@ -382,6 +404,7 @@ export default function BioBuilderPage() {
               <label className="mb-1 block text-xs font-mono text-slate-400">Bio Description</label>
               <textarea
                 rows={3}
+                maxLength={BIO_LIMITS.bio}
                 value={profile.bio}
                 onChange={(event) => updateProfile({ bio: event.target.value })}
                 className="w-full resize-none rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:border-amber-500 focus:outline-none"
@@ -490,6 +513,7 @@ export default function BioBuilderPage() {
                 <input
                   type="text"
                   placeholder="Label (e.g. My Newsletter)"
+                  maxLength={BIO_LIMITS.linkTitle}
                   value={newLinkTitle}
                   onChange={(event) => setNewLinkTitle(event.target.value)}
                   className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
@@ -601,7 +625,7 @@ export default function BioBuilderPage() {
 
                 {profile.rssFeedUrl && isHttpUrl(profile.rssFeedUrl) && (
                   <div className="text-left [&_a]:pointer-events-none [&_h4]:text-[11px] [&_p]:text-[10px]">
-                    <RssFeedBlock feedUrl={profile.rssFeedUrl} maxItems={2} />
+                    <RssFeedBlock key={profile.rssFeedUrl} feedUrl={profile.rssFeedUrl} maxItems={2} />
                   </div>
                 )}
               </div>

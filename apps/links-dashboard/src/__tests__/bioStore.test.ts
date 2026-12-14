@@ -75,6 +75,14 @@ describe("bio profile pure helpers", () => {
     expect(links[1].isActive).toBe(false);
   });
 
+  it("can preserve existing long link content on reads while writes use explicit limits", () => {
+    const longTitle = "x".repeat(130);
+    const links = sanitizeBioLinks([
+      { id: "long", title: longTitle, url: "https://example.com", isActive: true },
+    ], { limit: Number.MAX_SAFE_INTEGER, preserveLengths: true });
+    expect(links[0].title).toBe(longTitle);
+  });
+
   it("resolves avatars in manual, studio, then legacy order", () => {
     const base = createEmptyBioProfile("creator");
     expect(resolveDisplayAvatarUrl(base)).toBeNull();

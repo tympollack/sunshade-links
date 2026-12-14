@@ -57,7 +57,7 @@ export function mapBioProfileRow(row: BioProfileRow): BioProfile {
     avatarUserId: typeof row.owner_user_id === "string" && row.owner_user_id.trim() ? row.owner_user_id : null,
     theme: normalizeBioTheme(config.theme),
     socials: sanitizeBioSocials(config.socials ?? row.social_links),
-    links: sanitizeBioLinks(config.links),
+    links: sanitizeBioLinks(config.links, { limit: Number.MAX_SAFE_INTEGER, preserveLengths: true }),
     rssFeedUrl: sanitizeHttpUrl(config.rssFeedUrl),
   };
 }
@@ -118,8 +118,38 @@ export async function fetchAccountIdentity(
     .eq("id", userId)
     .maybeSingle();
 
-  if (error || !data) return null;
-  return data as AccountIdentityRow;
+  const row = error || !data ? null : data as AccountIdentityRow;
+  let avatarUrl = sanitizeHttpUrl(row?.avatar_url);
+
+  if (!avatarUrl) {
+    try {
+      const adminApi = (supabase as unknown as {
+        auth?: {
+          admin?: {
+            getUserById?: (id: string) => Promise<{
+              data?: { user?: { user_metadata?: unknown } | null };
+              error?: { message?: string } | null;
+            }>;
+          };
+        };
+      }).auth?.admin;
+      if (adminApi?.getUserById) {
+        const { data: authData, error: authError } = await adminApi.getUserById(userId);
+        if (!authError) {
+          avatarUrl = sanitizeHttpUrl(metadataValue(authData?.user?.user_metadata, ["avatar_url", "picture"]));
+        }
+      }
+    } catch {
+      // Account metadata is an optional fallback; the public profile row remains authoritative.
+    }
+  }
+
+  if (!row && !avatarUrl) return null;
+  return {
+    username: row?.username ?? null,
+    display_name: row?.display_name ?? null,
+    avatar_url: avatarUrl || null,
+  };
 }
 
 export async function hydrateBioProfileAvatar(

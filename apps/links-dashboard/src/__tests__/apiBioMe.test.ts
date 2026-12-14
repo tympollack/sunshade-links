@@ -106,4 +106,43 @@ describe("Bio API Route /api/v1/bio/me", () => {
     });
     expect("trustScore" in json.data.profile).toBe(false);
   });
+
+  it("uses trusted auth metadata as the account avatar fallback when the profile row has none", async () => {
+    vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
+      tenantId: TENANT_ID,
+      userId: USER_ID,
+      authType: "jwt",
+      role: "member",
+      email: "creator@example.com",
+      userMetadata: {},
+    });
+    mockSupabase.auth = {
+      admin: {
+        getUserById: vi.fn().mockResolvedValue({
+          data: { user: { user_metadata: { picture: "https://cdn.example.com/provider.png" } } },
+          error: null,
+        }),
+      },
+    };
+    queueMaybeSingle(
+      row({
+        username: "creator",
+        tenant_id: TENANT_ID,
+        owner_user_id: USER_ID,
+        display_name: "Creator",
+        avatar_url: null,
+        theme_config: { theme: "slate", links: [] },
+      }),
+      row({ username: "creator", display_name: "Creator", avatar_url: null }),
+      row(null),
+      row({ username: "creator", display_name: "Creator", avatar_url: null })
+    );
+
+    const res = await GET(new NextRequest("http://localhost:3000/api/v1/bio/me"));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data.profile.legacyAvatarUrl).toBe("https://cdn.example.com/provider.png");
+    expect(json.data.profile.resolvedAvatarUrl).toBe("https://cdn.example.com/provider.png");
+  });
+
 });

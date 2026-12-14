@@ -3,6 +3,7 @@ export const runtime = "edge";
 import { NextRequest, NextResponse } from "next/server";
 import {
   BioProfile,
+  BIO_LIMITS,
   isLegacyGeneratedAvatarUrl,
   isValidBioUsername,
   normalizeBioUsername,
@@ -54,9 +55,22 @@ function validatePayload(body: Partial<BioProfile>): { value?: {
   links: ReturnType<typeof sanitizeBioLinks>;
   rssFeedUrl: string;
 }; error?: NextResponse } {
-  const displayName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 120) : "";
+  const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
   if (!displayName) {
     return { error: jsonError("Display name is required", 400, { displayName: ["Enter a display name"] }) };
+  }
+  if (displayName.length > BIO_LIMITS.displayName) {
+    return { error: jsonError("Display name is too long", 400, { displayName: [`Use ${BIO_LIMITS.displayName} characters or fewer`] }) };
+  }
+
+  const tagline = typeof body.tagline === "string" ? body.tagline.trim() : "";
+  if (tagline.length > BIO_LIMITS.tagline) {
+    return { error: jsonError("Tagline is too long", 400, { tagline: [`Use ${BIO_LIMITS.tagline} characters or fewer`] }) };
+  }
+
+  const bio = typeof body.bio === "string" ? body.bio.trim() : "";
+  if (bio.length > BIO_LIMITS.bio) {
+    return { error: jsonError("Bio is too long", 400, { bio: [`Use ${BIO_LIMITS.bio} characters or fewer`] }) };
   }
 
   const rawAvatarUrl = typeof body.avatarUrl === "string" ? body.avatarUrl.trim() : "";
@@ -74,11 +88,62 @@ function validatePayload(body: Partial<BioProfile>): { value?: {
     return { error: jsonError("RSS feed must be a valid http(s) URL", 400, { rssFeedUrl: ["Enter a valid http(s) URL or leave blank"] }) };
   }
 
+  if (body.links !== undefined && !Array.isArray(body.links)) {
+    return { error: jsonError("Bio links must be an array", 400, { links: ["Provide an array of link cards"] }) };
+  }
+  const rawLinks = Array.isArray(body.links) ? body.links : [];
+  if (rawLinks.length > BIO_LIMITS.links) {
+    return { error: jsonError("Too many bio links", 400, { links: [`Use ${BIO_LIMITS.links} links or fewer`] }) };
+  }
+  for (const [index, item] of rawLinks.entries()) {
+    if (!item || typeof item !== "object") {
+      return { error: jsonError("Bio link entries must be objects", 400, { [`links.${index}`]: ["Enter a valid link card"] }) };
+    }
+    const link = item as Partial<BioProfile["links"][number]>;
+    const title = typeof link.title === "string" ? link.title.trim() : "";
+    if (!title) {
+      return { error: jsonError("Bio link title is required", 400, { [`links.${index}.title`]: ["Enter a link title"] }) };
+    }
+    if (title.length > BIO_LIMITS.linkTitle) {
+      return { error: jsonError("Bio link title is too long", 400, { [`links.${index}.title`]: [`Use ${BIO_LIMITS.linkTitle} characters or fewer`] }) };
+    }
+    if (typeof link.id === "string" && link.id.length > BIO_LIMITS.linkId) {
+      return { error: jsonError("Bio link id is too long", 400, { [`links.${index}.id`]: [`Use ${BIO_LIMITS.linkId} characters or fewer`] }) };
+    }
+    if (typeof link.icon === "string" && link.icon.length > BIO_LIMITS.linkIcon) {
+      return { error: jsonError("Bio link icon is too long", 400, { [`links.${index}.icon`]: [`Use ${BIO_LIMITS.linkIcon} characters or fewer`] }) };
+    }
+    if (!sanitizeHttpUrl(link.url)) {
+      return { error: jsonError("Bio link URL must be a valid http(s) URL", 400, { [`links.${index}.url`]: ["Enter a valid http(s) URL"] }) };
+    }
+  }
+
+  if (body.socials !== undefined && (!body.socials || typeof body.socials !== "object" || Array.isArray(body.socials))) {
+    return { error: jsonError("Social links must be an object", 400, { socials: ["Provide social links as an object"] }) };
+  }
+  const rawSocials = (body.socials || {}) as Record<string, unknown>;
+  for (const key of ["github", "twitter", "bluesky", "discord", "website"] as const) {
+    const value = rawSocials[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value === "string" && !value.trim()) continue;
+    if (!sanitizeHttpUrl(value)) {
+      return { error: jsonError("Social link must be a valid http(s) URL", 400, { [`socials.${key}`]: ["Enter a valid http(s) URL or leave blank"] }) };
+    }
+  }
+  const emailValue = rawSocials.email;
+  if (emailValue !== undefined && emailValue !== null && typeof emailValue === "string" && emailValue.trim()) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue.trim())) {
+      return { error: jsonError("Email social link must be a valid email address", 400, { "socials.email": ["Enter a valid email address or leave blank"] }) };
+    }
+  } else if (emailValue !== undefined && emailValue !== null && typeof emailValue !== "string") {
+    return { error: jsonError("Email social link must be a valid email address", 400, { "socials.email": ["Enter a valid email address or leave blank"] }) };
+  }
+
   return {
     value: {
       displayName,
-      tagline: typeof body.tagline === "string" ? body.tagline.trim().slice(0, 160) : "",
-      bio: typeof body.bio === "string" ? body.bio.trim().slice(0, 1000) : "",
+      tagline,
+      bio,
       avatarUrl,
       theme: normalizeBioTheme(body.theme),
       socials: sanitizeBioSocials(body.socials),
@@ -158,7 +223,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
   }
 
-  if (usernameRow?.tenant_id && tenantRow?.tenant_id && usernameRow.tenant_id !== tenantRow.tenant_id) {
+  if (!isSystemAdmin && usernameRow?.tenant_id && tenantRow?.tenant_id && usernameRow.tenant_id !== tenantRow.tenant_id) {
     return jsonError("Conflict: username and workspace bio profile are owned by different tenants", 409);
   }
 

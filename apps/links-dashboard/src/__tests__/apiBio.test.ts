@@ -102,6 +102,47 @@ describe("Bio API Route /api/v1/bio/[username]", () => {
     expect(mockSupabase.upsert).not.toHaveBeenCalled();
   });
 
+  it("rejects overlong bio text instead of silently truncating it", async () => {
+    mockMemberAuth();
+    const res = await POST(
+      postRequest("creator", { displayName: "Creator", bio: "x".repeat(1001) }),
+      routeContext("creator")
+    );
+    expect(res.status).toBe(400);
+    expect(mockSupabase.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid social URLs instead of silently dropping them", async () => {
+    mockMemberAuth();
+    const res = await POST(
+      postRequest("creator", {
+        displayName: "Creator",
+        socials: { website: "example.com" },
+      }),
+      routeContext("creator")
+    );
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.details["socials.website"]).toBeTruthy();
+    expect(mockSupabase.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects more than 50 bio links instead of silently dropping cards", async () => {
+    mockMemberAuth();
+    const links = Array.from({ length: 51 }, (_, index) => ({
+      id: `link-${index}`,
+      title: `Link ${index}`,
+      url: "https://example.com",
+      isActive: true,
+    }));
+    const res = await POST(
+      postRequest("creator", { displayName: "Creator", links }),
+      routeContext("creator")
+    );
+    expect(res.status).toBe(400);
+    expect(mockSupabase.upsert).not.toHaveBeenCalled();
+  });
+
   it("rejects unsafe manual avatar override URLs", async () => {
     mockMemberAuth();
     const res = await POST(
@@ -182,6 +223,28 @@ describe("Bio API Route /api/v1/bio/[username]", () => {
     expect(mockSupabase.upsert).not.toHaveBeenCalled();
     const json = await res.json();
     expect(json.error).toContain("generated placeholder");
+  });
+
+  it("allows service_role edits to an existing tenant bio even when the system tenant has its own bio", async () => {
+    vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
+      tenantId: "00000000-0000-0000-0000-000000000000",
+      userId: "usr_system",
+      authType: "api_key",
+      role: "service_role",
+    });
+    queueMaybeSingle(
+      row({ username: "creator", tenant_id: TENANT_ID, owner_user_id: USER_ID }),
+      row({ username: "platform", tenant_id: "00000000-0000-0000-0000-000000000000" }),
+      row(null),
+      row(null)
+    );
+
+    const res = await POST(postRequest("creator", { displayName: "Admin Override" }), routeContext("creator"));
+    expect(res.status).toBe(200);
+    expect(mockSupabase.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ tenant_id: TENANT_ID }),
+      { onConflict: "tenant_id" }
+    );
   });
 
   it("returns 500 when database persistence fails or throws", async () => {
