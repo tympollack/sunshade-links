@@ -61,6 +61,7 @@ describe("Bio API Route /api/v1/bio/me", () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.data.profile).toBeNull();
+    expect(json.data.isPublished).toBe(false);
     expect(json.data.identity).toMatchObject({
       userId: USER_ID,
       username: "tymz",
@@ -87,6 +88,7 @@ describe("Bio API Route /api/v1/bio/me", () => {
         bio_text: "Real persisted bio",
         avatar_url: null,
         theme_config: { theme: "slate", links: [] },
+        is_published: true,
       }),
       row({ username: "creator", display_name: "Creator", avatar_url: "https://cdn.example.com/account.png" }),
       row({ render_profile_url: "https://cdn.example.com/studio.png", render_chip_url: null }),
@@ -96,6 +98,7 @@ describe("Bio API Route /api/v1/bio/me", () => {
     const res = await GET(new NextRequest("http://localhost:3000/api/v1/bio/me"));
     expect(res.status).toBe(200);
     const json = await res.json();
+    expect(json.data.isPublished).toBe(true);
     expect(json.data.profile).toMatchObject({
       username: "creator",
       displayName: "Creator",

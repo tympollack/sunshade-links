@@ -29,6 +29,7 @@ interface BioMeResponse {
   success?: boolean;
   data?: {
     profile: BioProfile | null;
+    isPublished?: boolean;
     identity: {
       userId: string | null;
       tenantId: string | null;
@@ -85,12 +86,13 @@ function validateProfile(profile: BioProfile): string | null {
   return null;
 }
 
-function profileFromMeResponse(payload: BioMeResponse): { profile: BioProfile; persisted: boolean } {
+function profileFromMeResponse(payload: BioMeResponse): { profile: BioProfile; persisted: boolean; publishedUsername: string | null } {
   const identity = payload.data?.identity;
   const persistedProfile = payload.data?.profile;
   if (persistedProfile) {
     return {
       persisted: true,
+      publishedUsername: payload.data?.isPublished ? normalizeBioUsername(persistedProfile.username) : null,
       profile: {
         ...persistedProfile,
         links: Array.isArray(persistedProfile.links) ? persistedProfile.links : [],
@@ -104,7 +106,7 @@ function profileFromMeResponse(payload: BioMeResponse): { profile: BioProfile; p
   profile.displayName = identity?.displayName || username;
   profile.avatarUserId = identity?.userId || null;
   profile.legacyAvatarUrl = identity?.avatarUrl || null;
-  return { profile, persisted: false };
+  return { profile, persisted: false, publishedUsername: null };
 }
 
 export default function BioBuilderPage() {
@@ -115,6 +117,7 @@ export default function BioBuilderPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [hasPersistedProfile, setHasPersistedProfile] = useState(false);
+  const [publishedUsername, setPublishedUsername] = useState<string | null>(null);
   const [newLinkTitle, setNewLinkTitle] = useState("");
   const [newLinkUrl, setNewLinkUrl] = useState("");
   const [saving, setSaving] = useState(false);
@@ -132,9 +135,11 @@ export default function BioBuilderPage() {
       const next = profileFromMeResponse(payload);
       setProfile(next.profile);
       setHasPersistedProfile(next.persisted);
+      setPublishedUsername(next.publishedUsername);
     } catch (error) {
       setProfile(null);
       setHasPersistedProfile(false);
+      setPublishedUsername(null);
       setLoadError(error instanceof Error ? error.message : "Failed to load bio profile");
     } finally {
       setProfileLoading(false);
@@ -145,6 +150,7 @@ export default function BioBuilderPage() {
     if (authLoading) return;
     if (!session) {
       setProfile(null);
+      setPublishedUsername(null);
       setProfileLoading(false);
       return;
     }
@@ -199,6 +205,7 @@ export default function BioBuilderPage() {
         socials: savedProfile.socials || {},
       });
       setHasPersistedProfile(true);
+      setPublishedUsername(normalizeBioUsername(savedProfile.username));
       setSavedSuccess(true);
       window.setTimeout(() => setSavedSuccess(false), 3000);
     } catch (error) {
@@ -301,8 +308,8 @@ export default function BioBuilderPage() {
     );
   }
 
-  const canPreview = isValidBioUsername(profile.username);
-  const publicProfileHref = canPreview ? `/@${profile.username}` : "#";
+  const canPreview = Boolean(publishedUsername && isValidBioUsername(publishedUsername));
+  const publicProfileHref = canPreview ? `/@${publishedUsername}` : "#";
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-slate-950 pb-[env(safe-area-inset-bottom,24px)] text-slate-100">
@@ -332,7 +339,7 @@ export default function BioBuilderPage() {
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-500">
                 <Eye className="h-3.5 w-3.5" />
-                <span>Invalid handle</span>
+                <span>{publishedUsername ? "Invalid published handle" : "Not published"}</span>
               </span>
             )}
 

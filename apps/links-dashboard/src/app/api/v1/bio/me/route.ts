@@ -43,6 +43,7 @@ export async function GET(request: NextRequest) {
     success: true,
     data: {
       profile,
+      isPublished: row?.is_published === true,
       identity: deriveIdentityDefaults(auth, accountIdentity),
     },
   });
