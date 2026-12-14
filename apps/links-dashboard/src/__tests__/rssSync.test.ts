@@ -74,6 +74,24 @@ describe("parseRssXml", () => {
     expect(result.items).toHaveLength(0);
   });
 
+
+  it("preserves scheme-relative feed item links using https", () => {
+    expect(wrapFeedLink("//blog.example.com/post")).toContain("https://blog.example.com/post");
+
+    const result = parseRssXml(
+      `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Scheme Relative</title><link href="//blog.example.com/latest" /></entry></feed>`,
+      5
+    );
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].link).toContain("https://blog.example.com/latest");
+  });
+
+  it("scans malformed feeds without nested backtracking", () => {
+    const malformed = `${"<item".repeat(20000)}<title>missing close</title>`;
+    const result = parseRssXml(malformed, 5);
+    expect(result.items).toHaveLength(0);
+  });
+
   it("returns error for invalid non-feed content", () => {
     const result = parseRssXml("<html><body>Just HTML</body></html>", 5);
     expect(result.items).toHaveLength(0);

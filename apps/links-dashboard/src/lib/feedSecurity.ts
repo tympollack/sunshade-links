@@ -47,7 +47,7 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   const host = normalizeHost(ip);
   const ipv4 = parseIpv4(host);
   if (ipv4) {
-    const [a, b, c] = ipv4;
+    const [a, b, c, d] = ipv4;
     return (
       a === 0 ||
       a === 10 ||
@@ -55,7 +55,8 @@ export function isPrivateOrReservedIp(ip: string): boolean {
       (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 0) ||
+      (a === 192 && b === 0 && c === 2) ||
+      (a === 192 && b === 0 && c === 0 && (d <= 8 || d === 170 || d === 171)) ||
       (a === 192 && b === 168) ||
       (a === 198 && (b === 18 || b === 19)) ||
       (a === 198 && b === 51 && c === 100) ||
@@ -73,7 +74,8 @@ export function isPrivateOrReservedIp(ip: string): boolean {
     ipv6.every((part) => part === 0) ||
     (ipv6.slice(0, 7).every((part) => part === 0) && ipv6[7] === 1) ||
     isIpv4Mapped ||
-    (ipv6[0] === 0x0064 && ipv6[1] === 0xff9b && ipv6.slice(2, 6).every((part) => part === 0)) ||
+    ipv6[0] === 0x2002 ||
+    (ipv6[0] === 0x0064 && ipv6[1] === 0xff9b) ||
     (ipv6[0] === 0x0100 && ipv6[1] === 0 && ipv6[2] === 0 && ipv6[3] === 0) ||
     (ipv6[0] === 0x2001 && ipv6[1] === 0x0db8) ||
     (ipv6[0] & 0xfe00) === 0xfc00 ||

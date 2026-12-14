@@ -21,7 +21,7 @@ import {
 } from "@/lib/bioService";
 import * as authGuard from "@/lib/authGuard";
 import { getServiceSupabase } from "@/lib/supabase";
-import { hasSafePublicFeedUrlSyntax } from "@/lib/feedSecurity";
+import { hasSafePublicFeedUrlSyntax, isPubliclyRoutableFeedUrl } from "@/lib/feedSecurity";
 
 interface RouteContext {
   params: Promise<{ username: string }>;
@@ -229,6 +229,16 @@ export async function POST(request: NextRequest, context: RouteContext) {
   }
 
   const existingRow = usernameRow || tenantRow;
+  const existingRssFeedUrl = existingRow ? mapBioProfileRow(existingRow).rssFeedUrl || "" : "";
+  if (value.rssFeedUrl && value.rssFeedUrl !== existingRssFeedUrl) {
+    const isPublicFeed = await isPubliclyRoutableFeedUrl(value.rssFeedUrl);
+    if (!isPublicFeed) {
+      return jsonError("RSS feed must resolve to a public address", 400, {
+        rssFeedUrl: ["Enter a feed URL whose host resolves publicly or leave blank"],
+      });
+    }
+  }
+
   const targetTenantId = isSystemAdmin
     ? existingRow?.tenant_id || auth.tenantId
     : auth.tenantId;

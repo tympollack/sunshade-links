@@ -11,7 +11,12 @@ describe("feedSecurity", () => {
     expect(isPrivateOrReservedIp("fe80::1")).toBe(true);
     expect(isPrivateOrReservedIp("2001:0db8::1")).toBe(true);
     expect(isPrivateOrReservedIp("::ffff:127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("2002::1")).toBe(true);
     expect(isPrivateOrReservedIp("8.8.8.8")).toBe(false);
+    expect(isPrivateOrReservedIp("192.0.0.8")).toBe(true);
+    expect(isPrivateOrReservedIp("192.0.0.170")).toBe(true);
+    expect(isPrivateOrReservedIp("192.0.2.1")).toBe(true);
+    expect(isPrivateOrReservedIp("192.0.78.17")).toBe(false);
   });
 
   it("rejects local, credentialed, non-default-port, and non-http feed URLs", () => {
