@@ -30,6 +30,7 @@ function stripXmlTags(html: string): string {
 export function wrapFeedLink(rawUrl: string, channelTag = "bio_rss"): string {
   try {
     const url = new URL(rawUrl);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return "";
     // Strip common tracker tokens
     const trackerParams = ["fbclid", "gclid", "msclkid", "mc_eid", "utm_source", "utm_medium", "utm_campaign"];
     trackerParams.forEach((param) => url.searchParams.delete(param));
@@ -38,7 +39,7 @@ export function wrapFeedLink(rawUrl: string, channelTag = "bio_rss"): string {
     url.searchParams.set("channel", channelTag);
     return url.toString();
   } catch {
-    return rawUrl;
+    return "";
   }
 }
 
@@ -61,13 +62,15 @@ export function parseRssXml(xmlText: string, maxItems = 5): RssFeedResult {
         const descMatch = itemXml.match(/<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/i);
 
         if (titleMatch && linkMatch) {
-          const rawLink = stripXmlTags(linkMatch[1]);
-          items.push({
-            title: stripXmlTags(titleMatch[1]),
-            link: wrapFeedLink(rawLink),
-            pubDate: pubDateMatch ? stripXmlTags(pubDateMatch[1]) : undefined,
-            description: descMatch ? stripXmlTags(descMatch[1]).slice(0, 160) : undefined,
-          });
+          const link = wrapFeedLink(stripXmlTags(linkMatch[1]));
+          if (link) {
+            items.push({
+              title: stripXmlTags(titleMatch[1]),
+              link,
+              pubDate: pubDateMatch ? stripXmlTags(pubDateMatch[1]) : undefined,
+              description: descMatch ? stripXmlTags(descMatch[1]).slice(0, 160) : undefined,
+            });
+          }
         }
       }
 
@@ -92,13 +95,15 @@ export function parseRssXml(xmlText: string, maxItems = 5): RssFeedResult {
           entryXml.match(/<content[\s\S]*?>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/content>/i);
 
         if (titleMatch && linkMatch) {
-          const rawLink = stripXmlTags(linkMatch[1]);
-          items.push({
-            title: stripXmlTags(titleMatch[1]),
-            link: wrapFeedLink(rawLink),
-            pubDate: publishedMatch ? stripXmlTags(publishedMatch[1]) : undefined,
-            description: summaryMatch ? stripXmlTags(summaryMatch[1]).slice(0, 160) : undefined,
-          });
+          const link = wrapFeedLink(stripXmlTags(linkMatch[1]));
+          if (link) {
+            items.push({
+              title: stripXmlTags(titleMatch[1]),
+              link,
+              pubDate: publishedMatch ? stripXmlTags(publishedMatch[1]) : undefined,
+              description: summaryMatch ? stripXmlTags(summaryMatch[1]).slice(0, 160) : undefined,
+            });
+          }
         }
       }
 
@@ -111,25 +116,87 @@ export function parseRssXml(xmlText: string, maxItems = 5): RssFeedResult {
   }
 }
 
+export interface FetchRssFeedOptions {
+  validateUrl?: (url: string) => Promise<boolean>;
+  maxRedirects?: number;
+  maxBytes?: number;
+}
+
+async function readLimitedText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return response.text();
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      throw new Error(`Feed response exceeded ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 /**
  * Fetches and parses an RSS feed from a remote URL
  */
-export async function fetchRssFeed(feedUrl: string, maxItems = 5, fetchFn = fetch): Promise<RssFeedResult> {
-  try {
-    const res = await fetchFn(feedUrl, {
-      headers: {
-        "User-Agent": "SunShade-RSS-Sync/1.0",
-        Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
-      },
-      next: { revalidate: 300 }, // 5 min ISR cache in Next.js
-    });
+export async function fetchRssFeed(
+  feedUrl: string,
+  maxItems = 5,
+  fetchFn = fetch,
+  options: FetchRssFeedOptions = {}
+): Promise<RssFeedResult> {
+  const maxRedirects = options.maxRedirects ?? 3;
+  const maxBytes = options.maxBytes ?? 1024 * 1024;
+  const redirectStatuses = new Set([301, 302, 303, 307, 308]);
+  let currentUrl = feedUrl;
 
-    if (!res.ok) {
-      return { items: [], error: `Failed to fetch RSS feed: HTTP ${res.status}` };
+  try {
+    for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount++) {
+      if (options.validateUrl && !(await options.validateUrl(currentUrl))) {
+        return { items: [], error: "Feed URL is not publicly routable" };
+      }
+
+      const res = await fetchFn(currentUrl, {
+        headers: {
+          "User-Agent": "SunShade-RSS-Sync/1.0",
+          Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(5000),
+        next: { revalidate: 300 }, // 5 min ISR cache in Next.js
+      });
+
+      if (redirectStatuses.has(res.status)) {
+        const location = res.headers.get("location");
+        if (!location || redirectCount === maxRedirects) {
+          return { items: [], error: "RSS feed redirect limit exceeded" };
+        }
+        currentUrl = new URL(location, currentUrl).toString();
+        continue;
+      }
+
+      if (!res.ok) {
+        return { items: [], error: `Failed to fetch RSS feed: HTTP ${res.status}` };
+      }
+
+      const xml = await readLimitedText(res, maxBytes);
+      return parseRssXml(xml, maxItems);
     }
 
-    const xml = await res.text();
-    return parseRssXml(xml, maxItems);
+    return { items: [], error: "RSS feed redirect limit exceeded" };
   } catch (err: unknown) {
     return { items: [], error: `Network error fetching RSS: ${err instanceof Error ? err.message : String(err)}` };
   }

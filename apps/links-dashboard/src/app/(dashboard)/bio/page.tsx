@@ -621,7 +621,7 @@ export default function BioBuilderPage() {
 
                 {profile.rssFeedUrl && isHttpUrl(profile.rssFeedUrl) && (
                   <div className="text-left [&_a]:pointer-events-none [&_h4]:text-[11px] [&_p]:text-[10px]">
-                    <RssFeedBlock key={profile.rssFeedUrl} feedUrl={profile.rssFeedUrl} maxItems={2} />
+                    <RssFeedBlock key={profile.rssFeedUrl} feedUrl={profile.rssFeedUrl} maxItems={2} useProxy />
                   </div>
                 )}
               </div>

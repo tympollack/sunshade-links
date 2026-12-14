@@ -61,6 +61,19 @@ describe("parseRssXml", () => {
     expect(result.items[0].link).toContain("channel=bio_rss");
   });
 
+
+  it("rejects non-http feed item links", () => {
+    expect(wrapFeedLink("javascript:alert(1)")).toBe("");
+    expect(wrapFeedLink("data:text/html,alert(1)")).toBe("");
+    expect(wrapFeedLink("file:///etc/passwd")).toBe("");
+
+    const result = parseRssXml(
+      `<rss version="2.0"><channel><item><title>Unsafe</title><link>javascript:alert(1)</link></item></channel></rss>`,
+      5
+    );
+    expect(result.items).toHaveLength(0);
+  });
+
   it("returns error for invalid non-feed content", () => {
     const result = parseRssXml("<html><body>Just HTML</body></html>", 5);
     expect(result.items).toHaveLength(0);
@@ -80,5 +93,45 @@ describe("fetchRssFeed", () => {
     const result = await fetchRssFeed("https://test.com/rss", 2, mockFetch as any);
     expect(result.items).toHaveLength(1);
     expect(result.items[0].title).toBe("Fetched Post");
+  });
+});
+
+describe("fetchRssFeed secure redirects", () => {
+  it("validates redirect targets before following them", async () => {
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 302,
+        headers: { location: "http://127.0.0.1/internal.xml" },
+      }));
+    const validateUrl = vi.fn()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+
+    const result = await fetchRssFeed("https://example.com/feed.xml", 2, mockFetch as any, { validateUrl });
+
+    expect(result.error).toBe("Feed URL is not publicly routable");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(validateUrl).toHaveBeenNthCalledWith(2, "http://127.0.0.1/internal.xml");
+  });
+
+  it("follows validated redirects and parses the final feed", async () => {
+    const xml = `<rss version="2.0"><channel><item><title>Redirected Post</title><link>https://example.com/post</link></item></channel></rss>`;
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 301,
+        headers: { location: "/feed.xml" },
+      }))
+      .mockResolvedValueOnce(new Response(xml, { status: 200 }));
+
+    const result = await fetchRssFeed("https://example.com/rss", 2, mockFetch as any, {
+      validateUrl: async () => true,
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.items[0]?.title).toBe("Redirected Post");
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      "https://example.com/feed.xml",
+      expect.objectContaining({ redirect: "manual" })
+    );
   });
 });

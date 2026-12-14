@@ -21,6 +21,7 @@ import {
 } from "@/lib/bioService";
 import * as authGuard from "@/lib/authGuard";
 import { getServiceSupabase } from "@/lib/supabase";
+import { hasSafePublicFeedUrlSyntax } from "@/lib/feedSecurity";
 
 interface RouteContext {
   params: Promise<{ username: string }>;
@@ -84,8 +85,8 @@ function validatePayload(body: Partial<BioProfile>): { value?: {
 
   const rawFeedUrl = typeof body.rssFeedUrl === "string" ? body.rssFeedUrl.trim() : "";
   const rssFeedUrl = sanitizeHttpUrl(rawFeedUrl);
-  if (rawFeedUrl && !rssFeedUrl) {
-    return { error: jsonError("RSS feed must be a valid http(s) URL", 400, { rssFeedUrl: ["Enter a valid http(s) URL or leave blank"] }) };
+  if (rawFeedUrl && (!rssFeedUrl || !hasSafePublicFeedUrlSyntax(rawFeedUrl))) {
+    return { error: jsonError("RSS feed must be a public http(s) URL", 400, { rssFeedUrl: ["Enter a public http(s) URL on a standard port or leave blank"] }) };
   }
 
   if (body.links !== undefined && !Array.isArray(body.links)) {

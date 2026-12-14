@@ -143,6 +143,18 @@ describe("Bio API Route /api/v1/bio/[username]", () => {
     expect(mockSupabase.upsert).not.toHaveBeenCalled();
   });
 
+  it("rejects non-public RSS feed URLs before persistence", async () => {
+    mockMemberAuth();
+    const res = await POST(
+      postRequest("creator", { displayName: "Creator", rssFeedUrl: "http://127.0.0.1/rss" }),
+      routeContext("creator")
+    );
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.details.rssFeedUrl).toBeTruthy();
+    expect(mockSupabase.upsert).not.toHaveBeenCalled();
+  });
+
   it("rejects unsafe manual avatar override URLs", async () => {
     mockMemberAuth();
     const res = await POST(
