@@ -157,8 +157,10 @@ export async function hydrateBioProfileAvatar(
   profile: BioProfile
 ): Promise<BioProfile> {
   const manualAvatarUrl = sanitizeAvatarOverride(profile.avatarUrl);
-  const studioAvatarUrl = await fetchStudioAvatarUrl(supabase, profile.avatarUserId);
-  const accountIdentity = await fetchAccountIdentity(supabase, profile.avatarUserId);
+  const [studioAvatarUrl, accountIdentity] = await Promise.all([
+    fetchStudioAvatarUrl(supabase, profile.avatarUserId),
+    fetchAccountIdentity(supabase, profile.avatarUserId),
+  ]);
   const legacyAvatarUrl = sanitizeHttpUrl(accountIdentity?.avatar_url) || null;
 
   return {
