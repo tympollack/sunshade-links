@@ -456,6 +456,36 @@ describe("Worker Fetch Handler", () => {
     }
   });
 
+  it("chooses custom-domain bio origins from worker environment rather than customer hostname", async () => {
+    const originalFetch = global.fetch;
+
+    try {
+      (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
+        hostname: "links-stagecraft.com",
+        tenant_id: "tenant_prod",
+        is_active: true,
+        ssl_status: "active",
+      });
+      mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links.pages.dev";
+      global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([{ username: "stagecraft" }]), { status: 200 }));
+      const productionRes = await worker.fetch(new Request("https://links-stagecraft.com/"), mockEnv, mockCtx);
+      expect(productionRes.headers.get("location")).toBe("https://links.sunshade.icu/@stagecraft");
+
+      (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
+        hostname: "go.example.com",
+        tenant_id: "tenant_staging",
+        is_active: true,
+        ssl_status: "active",
+      });
+      mockEnv.DASHBOARD_ORIGIN = "https://staging.sunshade-links.pages.dev";
+      global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([{ username: "creator" }]), { status: 200 }));
+      const stagingRes = await worker.fetch(new Request("https://go.example.com/"), mockEnv, mockCtx);
+      expect(stagingRes.headers.get("location")).toBe("https://links-stag.sunshade.icu/@creator");
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
   it("uses the renamed published bio handle for custom-domain root redirects", async () => {
     (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
       hostname: "go.example.com",

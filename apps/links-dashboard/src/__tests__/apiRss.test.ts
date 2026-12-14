@@ -50,6 +50,25 @@ describe("RSS proxy API Route /api/v1/rss", () => {
     expect(json.data.items[0].title).toBe("Real Post");
   });
 
+  it("returns a successful empty item list for well-formed empty feeds", async () => {
+    vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
+      tenantId: "tenant",
+      userId: "user",
+      role: "member",
+      authType: "jwt",
+    });
+    vi.spyOn(feedSecurity, "isPubliclyRoutableFeedUrl").mockResolvedValue(true);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
+      `<rss version="2.0"><channel><title>Empty</title><link>https://example.com</link><description>No posts yet</description></channel></rss>`,
+      { status: 200 }
+    ));
+
+    const res = await GET(new NextRequest("http://localhost:3000/api/v1/rss?url=https%3A%2F%2Fexample.com%2Ffeed"));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data).toEqual({ items: [] });
+  });
+
   it("returns a client error for non-public feed URLs", async () => {
     vi.spyOn(authGuard, "authenticateRequest").mockResolvedValue({
       tenantId: "tenant",

@@ -55,10 +55,14 @@ function isTagBoundary(char: string | undefined): boolean {
   return char === ">" || char === "/" || isXmlWhitespace(char);
 }
 
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/g, (char) => char.toLowerCase());
+}
+
 function extractTaggedBlocks(xmlText: string, tagName: string, maxBlocks: number): string[] {
-  const lowerXml = xmlText.toLowerCase();
-  const openToken = `<${tagName.toLowerCase()}`;
-  const closeToken = `</${tagName.toLowerCase()}>`;
+  const lowerXml = asciiLower(xmlText);
+  const openToken = `<${asciiLower(tagName)}`;
+  const closeToken = `</${asciiLower(tagName)}>`;
   const blocks: string[] = [];
   let position = 0;
 
@@ -91,9 +95,9 @@ function unwrapCdata(value: string): string {
 }
 
 function extractTagText(xmlText: string, tagName: string): string | undefined {
-  const lowerXml = xmlText.toLowerCase();
-  const openToken = `<${tagName.toLowerCase()}`;
-  const closeToken = `</${tagName.toLowerCase()}>`;
+  const lowerXml = asciiLower(xmlText);
+  const openToken = `<${asciiLower(tagName)}`;
+  const closeToken = `</${asciiLower(tagName)}>`;
   let position = 0;
 
   while (position < xmlText.length) {
@@ -115,8 +119,8 @@ function extractTagText(xmlText: string, tagName: string): string | undefined {
 }
 
 function extractAttribute(tagXml: string, attributeName: string): string | undefined {
-  const lowerXml = tagXml.toLowerCase();
-  const needle = attributeName.toLowerCase();
+  const lowerXml = asciiLower(tagXml);
+  const needle = asciiLower(attributeName);
   let position = 0;
 
   while (position < tagXml.length) {
@@ -150,7 +154,7 @@ function extractAttribute(tagXml: string, attributeName: string): string | undef
 }
 
 function extractAtomLink(entryXml: string): string | undefined {
-  const lowerXml = entryXml.toLowerCase();
+  const lowerXml = asciiLower(entryXml);
   let position = 0;
 
   while (position < entryXml.length) {
@@ -165,7 +169,7 @@ function extractAtomLink(entryXml: string): string | undefined {
     if (openEnd === -1) break;
     const tagXml = entryXml.slice(openStart, openEnd + 1);
     const href = extractAttribute(tagXml, "href");
-    const rel = (extractAttribute(tagXml, "rel") || "alternate").toLowerCase();
+    const rel = asciiLower(extractAttribute(tagXml, "rel") || "alternate");
     if (href && rel === "alternate") return href;
     position = openEnd + 1;
   }
@@ -177,6 +181,44 @@ function cleanXmlText(value: string | undefined, maxLength = 500): string | unde
   if (value === undefined) return undefined;
   const cleaned = stripXmlTags(unwrapCdata(value)).replace(/\s+/g, " ").trim();
   return cleaned ? cleaned.slice(0, maxLength) : undefined;
+}
+
+function cleanXmlUrl(value: string | undefined, maxLength = 2048): string | undefined {
+  if (value === undefined) return undefined;
+  const cleaned = stripXmlTags(unwrapCdata(value)).replace(/\s+/g, " ").trim();
+  return cleaned && cleaned.length <= maxLength ? cleaned : undefined;
+}
+
+function isAsciiTagNameChar(char: string | undefined): boolean {
+  if (!char) return false;
+  const code = char.charCodeAt(0);
+  return (
+    (code >= 97 && code <= 122) ||
+    (code >= 48 && code <= 57) ||
+    char === ":" ||
+    char === "_" ||
+    char === "-" ||
+    char === "."
+  );
+}
+
+function hasRecognizedFeedDocument(xmlText: string): boolean {
+  const lowerXml = asciiLower(xmlText);
+  for (let position = 0; position < lowerXml.length; position++) {
+    if (lowerXml[position] !== "<") continue;
+    const next = lowerXml[position + 1];
+    if (!next || next === "/" || next === "?" || next === "!") continue;
+
+    let cursor = position + 1;
+    while (isAsciiTagNameChar(lowerXml[cursor])) cursor++;
+    if (cursor === position + 1) continue;
+    const rawName = lowerXml.slice(position + 1, cursor);
+    const localName = rawName.split(":").pop() || rawName;
+    if (["rss", "feed", "channel", "rdf"].includes(localName) && isTagBoundary(lowerXml[cursor])) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -191,7 +233,7 @@ export function parseRssXml(xmlText: string, maxItems = 5): RssFeedResult {
       for (const itemXml of itemBlocks) {
         if (items.length >= maxItems) break;
         const title = cleanXmlText(extractTagText(itemXml, "title"));
-        const rawLink = cleanXmlText(extractTagText(itemXml, "link"), 2048);
+        const rawLink = cleanXmlUrl(extractTagText(itemXml, "link"));
         const link = rawLink ? wrapFeedLink(rawLink) : "";
         if (title && link) {
           items.push({
@@ -211,7 +253,7 @@ export function parseRssXml(xmlText: string, maxItems = 5): RssFeedResult {
       for (const entryXml of entryBlocks) {
         if (items.length >= maxItems) break;
         const title = cleanXmlText(extractTagText(entryXml, "title"));
-        const rawLink = cleanXmlText(extractAtomLink(entryXml), 2048);
+        const rawLink = cleanXmlUrl(extractAtomLink(entryXml));
         const link = rawLink ? wrapFeedLink(rawLink) : "";
         if (title && link) {
           items.push({
@@ -228,6 +270,10 @@ export function parseRssXml(xmlText: string, maxItems = 5): RssFeedResult {
       }
 
       return { items };
+    }
+
+    if (hasRecognizedFeedDocument(xmlText)) {
+      return { items: [] };
     }
 
     return { items: [], error: "No valid RSS or Atom items found in feed" };

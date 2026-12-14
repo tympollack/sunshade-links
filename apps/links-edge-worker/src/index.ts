@@ -41,9 +41,9 @@ interface ClickCounterResponse {
   count: number;
 }
 
-function canonicalBioOrigin(hostname: string, env: Env): string {
+function canonicalBioOrigin(env: Env): string {
   const dashboardOrigin = env.DASHBOARD_ORIGIN || "";
-  const isStaging = hostname.includes("-stag") || hostname.includes("staging") || dashboardOrigin.includes("staging");
+  const isStaging = dashboardOrigin.includes("-stag") || dashboardOrigin.includes("staging");
   return isStaging ? "https://links-stag.sunshade.icu" : "https://links.sunshade.icu";
 }
 
@@ -487,7 +487,7 @@ export default {
         if (!bioUsername) {
           return new Response("Bio profile not found", { status: 404 });
         }
-        return Response.redirect(`${canonicalBioOrigin(hostname, env)}/@${encodeURIComponent(bioUsername)}`, 302);
+        return Response.redirect(`${canonicalBioOrigin(env)}/@${encodeURIComponent(bioUsername)}`, 302);
       }
     }
 

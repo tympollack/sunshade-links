@@ -92,6 +92,42 @@ describe("parseRssXml", () => {
     expect(result.items).toHaveLength(0);
   });
 
+
+  it("preserves feed item offsets when content contains Unicode case-expanding characters", () => {
+    const rss = `<rss version="2.0"><channel><item><title>İstanbul release</title><link>https://example.com/story</link></item></channel></rss>`;
+    const atom = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>İstanbul update</title><link rel="alternate" href="https://example.com/atom-story" /></entry></feed>`;
+
+    const rssResult = parseRssXml(rss, 5);
+    expect(rssResult.error).toBeUndefined();
+    expect(rssResult.items).toHaveLength(1);
+    expect(rssResult.items[0].title).toBe("İstanbul release");
+    expect(rssResult.items[0].link).toContain("https://example.com/story");
+
+    const atomResult = parseRssXml(atom, 5);
+    expect(atomResult.error).toBeUndefined();
+    expect(atomResult.items).toHaveLength(1);
+    expect(atomResult.items[0].title).toBe("İstanbul update");
+    expect(atomResult.items[0].link).toContain("https://example.com/atom-story");
+  });
+
+  it("returns an empty item list for well-formed empty RSS and Atom feeds", () => {
+    const emptyRss = `<rss version="2.0"><channel><title>Empty</title><link>https://example.com</link><description>No posts yet</description></channel></rss>`;
+    const emptyAtom = `<feed xmlns="http://www.w3.org/2005/Atom"><title>Empty Atom</title></feed>`;
+
+    expect(parseRssXml(emptyRss, 5)).toEqual({ items: [] });
+    expect(parseRssXml(emptyAtom, 5)).toEqual({ items: [] });
+  });
+
+  it("rejects over-limit feed item links instead of truncating their destinations", () => {
+    const longPath = "a".repeat(2100);
+    const result = parseRssXml(
+      `<rss version="2.0"><channel><item><title>Long link</title><link>https://example.com/${longPath}</link></item></channel></rss>`,
+      5
+    );
+
+    expect(result.items).toHaveLength(0);
+  });
+
   it("returns error for invalid non-feed content", () => {
     const result = parseRssXml("<html><body>Just HTML</body></html>", 5);
     expect(result.items).toHaveLength(0);
