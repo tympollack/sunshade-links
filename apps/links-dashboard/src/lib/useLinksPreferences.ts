@@ -3,22 +3,25 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   DEFAULT_LINKS_PREFERENCES,
+  LINKS_PREFERENCES_STORAGE_KEY,
   LinksPreferences,
   linksPreferencesStorageKey,
   normalizeLinksPreferences,
-  parseStoredLinksPreferences,
+  parseStoredLinksPreferencesOrNull,
 } from "@/lib/linksPreferences";
 
 interface PreferencesState {
   storageKey: string | null;
   preferences: LinksPreferences;
   loaded: boolean;
+  legacyPreferences: LinksPreferences | null;
 }
 
 const INITIAL_STATE: PreferencesState = {
   storageKey: null,
   preferences: DEFAULT_LINKS_PREFERENCES,
   loaded: false,
+  legacyPreferences: null,
 };
 
 /**
@@ -38,12 +41,22 @@ export function useLinksPreferences(userId?: string | null) {
     }
 
     let preferences = DEFAULT_LINKS_PREFERENCES;
+    let legacyPreferences: LinksPreferences | null = null;
     try {
-      preferences = parseStoredLinksPreferences(window.localStorage.getItem(storageKey));
+      const scopedPreferences = parseStoredLinksPreferencesOrNull(window.localStorage.getItem(storageKey));
+      if (scopedPreferences) {
+        preferences = scopedPreferences;
+      } else {
+        // The pre-upgrade browser-wide key has no owner metadata. Surface it
+        // for explicit import in Settings rather than copying it silently into
+        // every account that uses this browser.
+        legacyPreferences = parseStoredLinksPreferencesOrNull(window.localStorage.getItem(LINKS_PREFERENCES_STORAGE_KEY));
+      }
     } catch {
       preferences = DEFAULT_LINKS_PREFERENCES;
+      legacyPreferences = null;
     }
-    setState({ storageKey, preferences, loaded: true });
+    setState({ storageKey, preferences, loaded: true, legacyPreferences });
   }, [storageKey]);
 
   const updatePreferences = useCallback((patch: Partial<LinksPreferences>) => {
@@ -56,14 +69,29 @@ export function useLinksPreferences(userId?: string | null) {
       } catch {
         // Storage can be unavailable in hardened/private browsing contexts.
       }
-      return { storageKey, preferences: next, loaded: true };
+      return { storageKey, preferences: next, loaded: true, legacyPreferences: current.legacyPreferences };
     });
+  }, [storageKey]);
+
+  const importLegacyPreferences = useCallback(() => {
+    if (!storageKey) return;
+    try {
+      const legacyPreferences = parseStoredLinksPreferencesOrNull(window.localStorage.getItem(LINKS_PREFERENCES_STORAGE_KEY));
+      if (!legacyPreferences) return;
+      window.localStorage.setItem(storageKey, JSON.stringify(legacyPreferences));
+      window.localStorage.removeItem(LINKS_PREFERENCES_STORAGE_KEY);
+      setState({ storageKey, preferences: legacyPreferences, loaded: true, legacyPreferences: null });
+    } catch {
+      // Storage can be unavailable in hardened/private browsing contexts.
+    }
   }, [storageKey]);
 
   const isCurrentKey = state.storageKey === storageKey;
   return {
     preferences: isCurrentKey ? state.preferences : DEFAULT_LINKS_PREFERENCES,
     loaded: Boolean(storageKey && isCurrentKey && state.loaded),
+    legacyPreferences: isCurrentKey ? state.legacyPreferences : null,
     updatePreferences,
+    importLegacyPreferences,
   };
 }

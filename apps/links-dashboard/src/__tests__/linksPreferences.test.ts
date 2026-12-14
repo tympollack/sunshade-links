@@ -4,6 +4,7 @@ import {
   linksPreferencesStorageKey,
   normalizeLinksPreferences,
   parseStoredLinksPreferences,
+  parseStoredLinksPreferencesOrNull,
   sanitizeChannelTag,
 } from "../lib/linksPreferences";
 
@@ -26,6 +27,16 @@ describe("linksPreferences", () => {
     expect(sanitizeChannelTag(" X-Post_1 ")).toBe("x-post_1");
     expect(sanitizeChannelTag("!!!")).toBe("");
     expect(sanitizeChannelTag(undefined, "fallback")).toBe("fallback");
+  });
+
+  it("distinguishes missing or invalid stored preferences for explicit legacy import", () => {
+    expect(parseStoredLinksPreferencesOrNull(null)).toBeNull();
+    expect(parseStoredLinksPreferencesOrNull("not-json")).toBeNull();
+    expect(parseStoredLinksPreferencesOrNull(JSON.stringify("not an object"))).toBeNull();
+    expect(parseStoredLinksPreferencesOrNull(JSON.stringify({ density: "compact", defaultChannelTag: "newsletter" }))).toEqual({
+      density: "compact",
+      defaultChannelTag: "newsletter",
+    });
   });
 
   it("namespaces persisted preferences by authenticated user", () => {
