@@ -7,6 +7,10 @@ export interface LinksPreferences {
 
 export const LINKS_PREFERENCES_STORAGE_KEY = "sunshade-links-preferences-v1";
 
+export function linksPreferencesStorageKey(userId: string): string {
+  return `${LINKS_PREFERENCES_STORAGE_KEY}:user:${userId}`;
+}
+
 export const DEFAULT_LINKS_PREFERENCES: LinksPreferences = {
   density: "comfortable",
   defaultChannelTag: "",
@@ -27,11 +31,17 @@ export function normalizeLinksPreferences(value: unknown): LinksPreferences {
   };
 }
 
-export function parseStoredLinksPreferences(serialized: string | null): LinksPreferences {
-  if (!serialized) return DEFAULT_LINKS_PREFERENCES;
+export function parseStoredLinksPreferencesOrNull(serialized: string | null): LinksPreferences | null {
+  if (!serialized) return null;
   try {
-    return normalizeLinksPreferences(JSON.parse(serialized));
+    const parsed = JSON.parse(serialized);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return normalizeLinksPreferences(parsed);
   } catch {
-    return DEFAULT_LINKS_PREFERENCES;
+    return null;
   }
+}
+
+export function parseStoredLinksPreferences(serialized: string | null): LinksPreferences {
+  return parseStoredLinksPreferencesOrNull(serialized) || DEFAULT_LINKS_PREFERENCES;
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { getBioProfile, saveBioProfile, saveBioProfileAsync, resetBioStore } from "../lib/bioStore";
+import { getBioProfile, isAssetLikeBioUsername, saveBioProfile, saveBioProfileAsync, resetBioStore } from "../lib/bioStore";
 
 describe("BioStore Server Persistence (BUG_0006)", () => {
   beforeEach(() => {
@@ -28,6 +28,14 @@ describe("BioStore Server Persistence (BUG_0006)", () => {
   it("handles @ handle prefix cleanly", () => {
     const profile = getBioProfile("@tymz");
     expect(profile.username).toBe("tymz");
+  });
+
+  it("treats dotted root asset names as reserved rather than bio usernames", () => {
+    expect(isAssetLikeBioUsername("favicon.ico")).toBe(true);
+    expect(isAssetLikeBioUsername("robots.txt")).toBe(true);
+    expect(isAssetLikeBioUsername("sunshade-logo.svg")).toBe(true);
+    expect(isAssetLikeBioUsername("creator")).toBe(false);
+    expect(isAssetLikeBioUsername("@creator")).toBe(false);
   });
 
   it("propagates failure when server persistence fails in saveBioProfileAsync (ANALYSIS_0005)", async () => {

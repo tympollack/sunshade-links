@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearLinkRowsCache,
+  LINK_ROWS_CACHE_TTL_MS,
   fetchLinkRowsCached,
   invalidateLinkRowsCache,
   linkRowsCacheKey,
@@ -30,6 +31,15 @@ describe("linkRowsCache", () => {
     expect(readLinkRowsCache<Row>(linkRowsCacheKey("user-a"))?.rows[0].id).toBe("a");
     expect(readLinkRowsCache<Row>(linkRowsCacheKey("user-b"))?.rows[0].id).toBe("b");
     expect(readLinkRowsCache<Row>(linkRowsCacheKey("user-a", "slug=launch"))?.rows[0].id).toBe("a2");
+  });
+
+  it("expires cached workspace rows after the short authorization-aware reuse window", () => {
+    const key = linkRowsCacheKey("user-a");
+    const entry = writeLinkRowsCache(key, [{ id: "a", slug: "launch" }]);
+    entry.updatedAt = Date.now() - LINK_ROWS_CACHE_TTL_MS - 1;
+
+    expect(readLinkRowsCache(key)).toBeNull();
+    expect(readInitialLinkRows<Row>("user-a").isCached).toBe(false);
   });
 
   it("hydrates detail queries from workspace-wide cached rows without dropping empty matches", () => {

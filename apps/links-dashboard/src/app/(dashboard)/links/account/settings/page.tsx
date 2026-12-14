@@ -8,22 +8,17 @@ import { GlassCard, Skeleton } from '@digitalcanopy/ui';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { sanitizeChannelTag } from '@/lib/linksPreferences';
 import { useLinksPreferences } from '@/lib/useLinksPreferences';
-
-function hubOriginForHostname(hostname: string): string {
-  return hostname.includes('-stag') || hostname.includes('staging')
-    ? 'https://hub-stag.sunshade.icu'
-    : 'https://hub.sunshade.icu';
-}
+import { linksEcosystemUrlsForHostname } from '@/lib/linksEcosystem';
 
 export default function SettingsPage() {
   const { session, loading, signOut } = useAuth();
-  const { preferences, loaded, updatePreferences } = useLinksPreferences();
+  const { preferences, loaded, legacyPreferences, updatePreferences, importLegacyPreferences } = useLinksPreferences(session?.user?.id);
   const [channelInput, setChannelInput] = useState('');
   const [saved, setSaved] = useState(false);
   const [hubOrigin, setHubOrigin] = useState('https://hub.sunshade.icu');
 
   useEffect(() => {
-    setHubOrigin(hubOriginForHostname(window.location.hostname));
+    setHubOrigin(linksEcosystemUrlsForHostname(window.location.hostname).hub);
   }, []);
 
   useEffect(() => {
@@ -97,6 +92,18 @@ export default function SettingsPage() {
               ))}
             </div>
           </fieldset>
+
+          {legacyPreferences ? (
+            <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
+              <p className="text-xs leading-5 text-amber-100">
+                Existing browser preferences were saved before account-specific settings: {legacyPreferences.density} density
+                {legacyPreferences.defaultChannelTag ? `, default channel ${legacyPreferences.defaultChannelTag}` : ', no default channel'}.
+              </p>
+              <button type="button" onClick={importLegacyPreferences} className="mt-2 rounded-lg border border-amber-400/50 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/10">
+                Import into this account
+              </button>
+            </div>
+          ) : null}
 
           <div className="mt-5">
             <label htmlFor="default-channel" className="text-xs font-mono uppercase tracking-wider text-slate-500">Default new channel tag</label>

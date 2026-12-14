@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthFetch } from "@/components/auth/AuthProvider";
+import { LinkRowsRequestError } from "@/lib/linkRowsClient";
 import {
   fetchLinkRowsCached,
   invalidateLinkRowsCache,
@@ -73,7 +74,12 @@ export function useLinkRows<T>({ session, authLoading, authFetch, query = "" }: 
     } catch (err) {
       if (version === requestVersion.current) {
         setError(err instanceof Error ? err.message : "Unable to load links");
-        if (!cached.isCached) setRows([]);
+        if (err instanceof LinkRowsRequestError && (err.status === 401 || err.status === 403)) {
+          invalidateLinkRowsCache(userId);
+          setRows([]);
+        } else if (!cached.isCached) {
+          setRows([]);
+        }
       }
       return [];
     } finally {

@@ -7,6 +7,7 @@ interface LinkRowsCacheEntry<T = unknown> {
 }
 
 const MAX_CACHE_ENTRIES = 100;
+export const LINK_ROWS_CACHE_TTL_MS = 60_000;
 const cache = new Map<string, LinkRowsCacheEntry<unknown>>();
 const inflight = new Map<string, { promise: Promise<unknown[]>; epoch: number }>();
 const invalidationEpochs = new Map<string, number>();
@@ -28,7 +29,16 @@ function pruneCache() {
 }
 
 export function readLinkRowsCache<T>(key: string): LinkRowsCacheEntry<T> | null {
-  return (cache.get(key) as LinkRowsCacheEntry<T> | undefined) || null;
+  const entry = (cache.get(key) as LinkRowsCacheEntry<T> | undefined) || null;
+  if (!entry) return null;
+  // Cached workspace data is an optimization, not an authorization decision.
+  // Keep the reuse window short so workspace revocation cannot expose rows in
+  // this tab long after the server would have rejected the same read.
+  if (Date.now() - entry.updatedAt > LINK_ROWS_CACHE_TTL_MS) {
+    cache.delete(key);
+    return null;
+  }
+  return entry;
 }
 
 export function writeLinkRowsCache<T>(key: string, rows: T[]): LinkRowsCacheEntry<T> {
