@@ -370,7 +370,6 @@ export default function BioBuilderPage() {
                 <label className="mb-1 block text-xs font-mono text-slate-400">Display Name</label>
                 <input
                   type="text"
-                  maxLength={BIO_LIMITS.displayName}
                   value={profile.displayName}
                   onChange={(event) => updateProfile({ displayName: event.target.value })}
                   className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:border-amber-500 focus:outline-none"
@@ -393,7 +392,6 @@ export default function BioBuilderPage() {
               <label className="mb-1 block text-xs font-mono text-slate-400">Tagline</label>
               <input
                 type="text"
-                maxLength={BIO_LIMITS.tagline}
                 value={profile.tagline}
                 onChange={(event) => updateProfile({ tagline: event.target.value })}
                 className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:border-amber-500 focus:outline-none"
@@ -404,7 +402,6 @@ export default function BioBuilderPage() {
               <label className="mb-1 block text-xs font-mono text-slate-400">Bio Description</label>
               <textarea
                 rows={3}
-                maxLength={BIO_LIMITS.bio}
                 value={profile.bio}
                 onChange={(event) => updateProfile({ bio: event.target.value })}
                 className="w-full resize-none rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:border-amber-500 focus:outline-none"
@@ -513,7 +510,6 @@ export default function BioBuilderPage() {
                 <input
                   type="text"
                   placeholder="Label (e.g. My Newsletter)"
-                  maxLength={BIO_LIMITS.linkTitle}
                   value={newLinkTitle}
                   onChange={(event) => setNewLinkTitle(event.target.value)}
                   className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
