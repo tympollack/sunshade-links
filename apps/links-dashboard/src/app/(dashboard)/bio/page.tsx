@@ -589,7 +589,7 @@ export default function BioBuilderPage() {
                 <AvatarChip
                   userId={profile.avatarUrl || profile.studioAvatarUrl ? null : profile.avatarUserId}
                   src={profile.avatarUrl || profile.studioAvatarUrl || null}
-                  fallbackUrl={profile.studioAvatarUrl || profile.legacyAvatarUrl}
+                  fallbackUrl={profile.avatarUrl ? profile.studioAvatarUrl || profile.legacyAvatarUrl : profile.legacyAvatarUrl}
                   displayName={profile.displayName || profile.username}
                   resolution="profile"
                   size={80}
