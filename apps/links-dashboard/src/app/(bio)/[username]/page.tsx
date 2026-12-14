@@ -17,6 +17,8 @@ import {
   mapBioProfileRow,
 } from "@/lib/bioService";
 import { getServiceSupabase } from "@/lib/supabase";
+import { isPubliclyRoutableFeedUrl } from "@/lib/feedSecurity";
+import { fetchRssFeed } from "@/lib/rssSync";
 import { RssFeedBlock } from "@/components/bio/blocks/RssFeedBlock";
 import { AvatarChip } from "@digitalcanopy/ui";
 import { Globe, Mail, ExternalLink, Bird, Gamepad2 } from "lucide-react";
@@ -129,6 +131,11 @@ export default async function BioProfilePage({ params }: PageProps) {
   const profile = await fetchAuthoritativeBioProfile(username);
   if (!profile) notFound();
   const theme = THEME_STYLES[profile.theme] || THEME_STYLES.slate;
+  const rssFeed = profile.rssFeedUrl
+    ? await fetchRssFeed(profile.rssFeedUrl, 3, fetch, {
+        validateUrl: (url) => isPubliclyRoutableFeedUrl(url),
+      })
+    : null;
 
   return (
     <div className={`min-h-[100dvh] w-full flex flex-col items-center justify-between p-4 sm:p-8 ${theme.bg}`}>
@@ -250,7 +257,13 @@ export default async function BioProfilePage({ params }: PageProps) {
         </div>
 
         {profile.rssFeedUrl && (
-          <RssFeedBlock feedUrl={profile.rssFeedUrl} maxItems={3} />
+          <RssFeedBlock
+            feedUrl={profile.rssFeedUrl}
+            maxItems={3}
+            initialItems={rssFeed?.items || []}
+            initialError={rssFeed?.error || null}
+            disableClientFetch
+          />
         )}
       </main>
 

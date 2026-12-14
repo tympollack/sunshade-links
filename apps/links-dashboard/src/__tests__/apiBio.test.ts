@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { GET, POST } from "../app/api/v1/bio/[username]/route";
 import * as authGuard from "@/lib/authGuard";
 import * as supabaseLib from "@/lib/supabase";
+import * as feedSecurity from "@/lib/feedSecurity";
 
 const USER_ID = "49316320-0000-4000-8000-000000000001";
 const TENANT_ID = "49316320-0000-4000-8000-000000000002";
@@ -55,6 +56,7 @@ describe("Bio API Route /api/v1/bio/[username]", () => {
       upsert: vi.fn().mockResolvedValue({ data: null, error: null }),
     };
     vi.spyOn(supabaseLib, "getServiceSupabase").mockReturnValue(mockSupabase as any);
+    vi.spyOn(feedSecurity, "isPubliclyRoutableFeedUrl").mockResolvedValue(true);
   });
 
   it("rejects unauthenticated POST requests with 401", async () => {
@@ -140,6 +142,33 @@ describe("Bio API Route /api/v1/bio/[username]", () => {
       routeContext("creator")
     );
     expect(res.status).toBe(400);
+    expect(mockSupabase.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-public RSS feed URLs before persistence", async () => {
+    mockMemberAuth();
+    const res = await POST(
+      postRequest("creator", { displayName: "Creator", rssFeedUrl: "http://127.0.0.1/rss" }),
+      routeContext("creator")
+    );
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.details.rssFeedUrl).toBeTruthy();
+    expect(mockSupabase.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects RSS feed hostnames resolving to non-public addresses", async () => {
+    mockMemberAuth();
+    vi.spyOn(feedSecurity, "isPubliclyRoutableFeedUrl").mockResolvedValue(false);
+    queueMaybeSingle(row(null), row(null));
+
+    const res = await POST(
+      postRequest("creator", { displayName: "Creator", rssFeedUrl: "https://feed.example.com/rss" }),
+      routeContext("creator")
+    );
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.details.rssFeedUrl).toBeTruthy();
     expect(mockSupabase.upsert).not.toHaveBeenCalled();
   });
 
