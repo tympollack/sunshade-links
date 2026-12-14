@@ -150,6 +150,23 @@ describe("Bio API Route /api/v1/bio/[username]", () => {
     expect("trustScore" in json.data).toBe(false);
   });
 
+  it("binds the avatar owner to the authenticated editor rather than preserving another user", async () => {
+    mockMemberAuth();
+    queueMaybeSingle(
+      row({ username: "creator", tenant_id: TENANT_ID, owner_user_id: "49316320-0000-4000-8000-000000000099" }),
+      row(null),
+      row(null),
+      row(null)
+    );
+
+    const res = await POST(postRequest("creator", { displayName: "Creator" }), routeContext("creator"));
+    expect(res.status).toBe(200);
+    expect(mockSupabase.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ owner_user_id: USER_ID }),
+      { onConflict: "tenant_id" }
+    );
+  });
+
   it("rejects the incorrect legacy GitHub avatar instead of persisting it", async () => {
     mockMemberAuth();
 

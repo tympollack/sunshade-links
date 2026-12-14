@@ -118,12 +118,7 @@ export function sanitizeHttpUrl(value: unknown): string {
 }
 
 export function isLegacyGeneratedAvatarUrl(value: string): boolean {
-  if (LEGACY_GENERATED_AVATAR_URLS.has(value)) return true;
-  try {
-    return new URL(value).hostname.toLowerCase() === "api.dicebear.com";
-  } catch {
-    return false;
-  }
+  return LEGACY_GENERATED_AVATAR_URLS.has(value);
 }
 
 export function sanitizeAvatarOverride(value: unknown): string {

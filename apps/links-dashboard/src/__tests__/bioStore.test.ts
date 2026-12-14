@@ -55,9 +55,9 @@ describe("bio profile pure helpers", () => {
     expect("trustScore" in profile).toBe(false);
   });
 
-  it("rejects the incorrect legacy GitHub avatar and generated placeholder providers", () => {
+  it("rejects the incorrect legacy persona avatars while allowing deliberate avatar providers", () => {
     expect(sanitizeAvatarOverride("https://avatars.githubusercontent.com/u/10200159?v=4")).toBe("");
-    expect(sanitizeAvatarOverride("https://api.dicebear.com/9.x/shapes/png?seed=x")).toBe("");
+    expect(sanitizeAvatarOverride("https://api.dicebear.com/9.x/shapes/png?seed=x")).toBe("https://api.dicebear.com/9.x/shapes/png?seed=x");
     expect(sanitizeAvatarOverride("https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&h=200&fit=crop")).toBe("");
     expect(sanitizeAvatarOverride("javascript:alert(1)")).toBe("");
     expect(sanitizeAvatarOverride("https://cdn.example.com/avatar.png")).toBe("https://cdn.example.com/avatar.png");

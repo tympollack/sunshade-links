@@ -166,7 +166,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const targetTenantId = isSystemAdmin
     ? existingRow?.tenant_id || auth.tenantId
     : auth.tenantId;
-  const ownerUserId = existingRow?.owner_user_id || (isUuid(auth.userId) ? auth.userId : null);
+  const ownerUserId = isUuid(auth.userId)
+    ? auth.userId
+    : existingRow?.owner_user_id || null;
+
 
   const upsertPayload = {
     username: cleanUsername,
