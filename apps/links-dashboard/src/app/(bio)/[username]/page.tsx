@@ -136,7 +136,7 @@ export default async function BioProfilePage({ params }: PageProps) {
         <div className="relative group">
           <div className="w-24 h-24 rounded-full p-1 bg-gradient-to-tr from-amber-500 via-rose-500 to-indigo-500 shadow-xl overflow-hidden">
             <AvatarChip
-              userId={profile.avatarUrl || profile.studioAvatarUrl ? null : profile.avatarUserId}
+              userId={null}
               src={profile.avatarUrl || profile.studioAvatarUrl || null}
               fallbackUrl={profile.avatarUrl ? profile.studioAvatarUrl || profile.legacyAvatarUrl : profile.legacyAvatarUrl}
               displayName={profile.displayName}
