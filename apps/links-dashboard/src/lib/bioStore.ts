@@ -22,181 +22,170 @@ export interface BioProfile {
   displayName: string;
   tagline: string;
   bio: string;
+  /**
+   * Explicit manual avatar override persisted in links.bio_profiles.avatar_url.
+   * Blank means resolve the owner's Avatar Studio render by default.
+   */
   avatarUrl: string;
+  /** Auth user id whose Avatar Studio render represents this bio profile. */
+  avatarUserId: string | null;
+  /** Latest Avatar Studio render resolved server-side, when available. */
+  studioAvatarUrl?: string | null;
+  /** Account/profile avatar used only as a legacy fallback when no Studio render exists. */
+  legacyAvatarUrl?: string | null;
+  /** Server-resolved display URL following manual override -> Studio -> legacy fallback order. */
+  resolvedAvatarUrl?: string | null;
   theme: BioTheme;
-  trustScore: number;
   socials: BioSocials;
   links: BioLinkItem[];
   rssFeedUrl?: string;
 }
 
-export const DEFAULT_BIO_PROFILES: Record<string, BioProfile> = {
-  tymz: {
-    username: "tymz",
-    displayName: "Tymz Pollack",
-    tagline: "Building SunShade Systems",
-    bio: "Decentralized trust, autonomous agent architectures, and high-performance edge systems.",
-    avatarUrl: "https://avatars.githubusercontent.com/u/10200159?v=4",
-    theme: "slate",
-    trustScore: 99,
-    socials: {
-      github: "https://github.com/tympollack",
-      bluesky: "https://bsky.app/profile/tymz.bsky.social",
-      website: "https://sunshade.icu",
-    },
-    links: [
-      {
-        id: "lnk-1",
-        title: "SunShade Links Network",
-        url: "https://links.sunshade.icu/launch",
-        icon: "zap",
-        isActive: true,
-      },
-      {
-        id: "lnk-2",
-        title: "HTN Trust Engine Whitepaper",
-        url: "https://sunshade.icu/trust",
-        icon: "shield",
-        isActive: true,
-      },
-      {
-        id: "lnk-3",
-        title: "GitHub Repositories",
-        url: "https://github.com/tympollack",
-        icon: "code",
-        isActive: true,
-      },
-    ],
-    rssFeedUrl: "https://blog.cloudflare.com/rss/",
-  },
-  demo: {
-    username: "demo",
-    displayName: "Demo Creator",
-    tagline: "SunShade Verified Publisher",
-    bio: "Explore verified projects, links, and syndication feeds.",
-    avatarUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&h=200&fit=crop",
-    theme: "emerald",
-    trustScore: 95,
-    socials: {
-      website: "https://sunshade.icu",
-    },
-    links: [
-      {
-        id: "demo-1",
-        title: "Visit Main Portal",
-        url: "https://sunshade.icu",
-        isActive: true,
-      },
-    ],
-  },
-};
+export interface BioIdentityDefaults {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string;
+}
 
-const STORAGE_BIO_PREFIX = "sunshade_bio_";
+export const BIO_THEMES: readonly BioTheme[] = ["slate", "midnight", "emerald", "sunset"];
+
+const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{1,30}[a-z0-9])$/;
+const RESERVED_USERNAMES = new Set([
+  "admin",
+  "api",
+  "auth",
+  "bio",
+  "dashboard",
+  "login",
+  "links",
+  "profile",
+  "root",
+  "settings",
+  "sunshade",
+  "support",
+  "www",
+]);
+
+const LEGACY_GENERATED_AVATAR_URLS = new Set([
+  "https://avatars.githubusercontent.com/u/10200159?v=4",
+  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&h=200&fit=crop",
+]);
+
+export function normalizeBioUsername(username: string): string {
+  return username.trim().toLowerCase().replace(/^@+/, "");
+}
+
+export function usernameSeed(value: string | null | undefined): string {
+  const normalized = (value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^@+/, "")
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "")
+    .slice(0, 32);
+
+  if (!normalized) return "";
+  if (normalized.length >= 3) return normalized;
+  return `${normalized}-u`.slice(0, 32);
+}
+
+export function isValidBioUsername(username: string): boolean {
+  const clean = normalizeBioUsername(username);
+  return USERNAME_PATTERN.test(clean) && !RESERVED_USERNAMES.has(clean);
+}
 
 export function isAssetLikeBioUsername(username: string): boolean {
-  const cleanUsername = username.toLowerCase().replace(/^@/, "");
+  const cleanUsername = normalizeBioUsername(username);
   return /\.[a-z0-9]+$/i.test(cleanUsername);
 }
 
-// Shared server-side / in-memory store so public server-rendered pages reflect saved edits (BUG_0006)
-const sharedServerBioProfiles = new Map<string, BioProfile>();
-
-export function resetBioStore(): void {
-  sharedServerBioProfiles.clear();
+export function isSafeHttpUrl(value: string | null | undefined): boolean {
+  if (!value || typeof value !== "string") return false;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
-export function getBioProfile(username: string): BioProfile {
-  const cleanUsername = username.toLowerCase().replace(/^@/, "");
+export function sanitizeHttpUrl(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return isSafeHttpUrl(trimmed) ? trimmed : "";
+}
 
-  // 1. Check shared server/memory store first
-  if (sharedServerBioProfiles.has(cleanUsername)) {
-    return JSON.parse(JSON.stringify(sharedServerBioProfiles.get(cleanUsername)!));
+export function isLegacyGeneratedAvatarUrl(value: string): boolean {
+  if (LEGACY_GENERATED_AVATAR_URLS.has(value)) return true;
+  try {
+    return new URL(value).hostname.toLowerCase() === "api.dicebear.com";
+  } catch {
+    return false;
   }
+}
 
-  // 2. Check browser localStorage if running in client
-  if (typeof window !== "undefined") {
-    try {
-      const stored = window.localStorage.getItem(`${STORAGE_BIO_PREFIX}${cleanUsername}`);
-      if (stored) {
-        const parsed = JSON.parse(stored) as BioProfile;
-        sharedServerBioProfiles.set(cleanUsername, parsed);
-        return parsed;
-      }
-    } catch {
-      // LocalStorage access fallback
-    }
+export function sanitizeAvatarOverride(value: unknown): string {
+  const url = sanitizeHttpUrl(value);
+  if (!url || isLegacyGeneratedAvatarUrl(url)) return "";
+  return url;
+}
+
+export function sanitizeBioLinks(value: unknown): BioLinkItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 50).flatMap((item, index) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    const title = typeof row.title === "string" ? row.title.trim().slice(0, 120) : "";
+    const url = sanitizeHttpUrl(row.url);
+    if (!title || !url) return [];
+    return [{
+      id: typeof row.id === "string" && row.id.trim() ? row.id.trim().slice(0, 80) : `lnk-${index + 1}`,
+      title,
+      url,
+      icon: typeof row.icon === "string" && row.icon.trim() ? row.icon.trim().slice(0, 40) : undefined,
+      isActive: row.isActive !== false,
+    }];
+  });
+}
+
+export function sanitizeBioSocials(value: unknown): BioSocials {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const input = value as Record<string, unknown>;
+  const socials: BioSocials = {};
+  for (const key of ["github", "twitter", "bluesky", "discord", "website"] as const) {
+    const url = sanitizeHttpUrl(input[key]);
+    if (url) socials[key] = url;
   }
-
-  // 3. Built-in defaults
-  if (DEFAULT_BIO_PROFILES[cleanUsername]) {
-    return JSON.parse(JSON.stringify(DEFAULT_BIO_PROFILES[cleanUsername]));
+  if (typeof input.email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
+    socials.email = input.email.trim().slice(0, 254);
   }
+  return socials;
+}
 
-  // 4. Fallback profile template for any new handle
+export function normalizeBioTheme(value: unknown): BioTheme {
+  return BIO_THEMES.includes(value as BioTheme) ? value as BioTheme : "slate";
+}
+
+export function createEmptyBioProfile(username = ""): BioProfile {
   return {
-    username: cleanUsername,
-    displayName: `@${cleanUsername}`,
-    tagline: "SunShade Link Profile",
-    bio: "Welcome to my verified link bio page.",
-    avatarUrl: `https://api.dicebear.com/7.x/identicon/svg?seed=${cleanUsername}`,
+    username: normalizeBioUsername(username),
+    displayName: "",
+    tagline: "",
+    bio: "",
+    avatarUrl: "",
+    avatarUserId: null,
+    studioAvatarUrl: null,
+    legacyAvatarUrl: null,
+    resolvedAvatarUrl: null,
     theme: "slate",
-    trustScore: 85,
     socials: {},
-    links: [
-      {
-        id: `default-${cleanUsername}`,
-        title: "Home",
-        url: "https://sunshade.icu",
-        isActive: true,
-      },
-    ],
+    links: [],
+    rssFeedUrl: "",
   };
 }
 
-export function saveBioProfile(profile: BioProfile): { success: boolean; error?: string } {
-  const cleanUsername = profile.username.toLowerCase().replace(/^@/, "");
-  const copy: BioProfile = JSON.parse(JSON.stringify(profile));
-
-  // Update shared server-side/in-memory store immediately
-  sharedServerBioProfiles.set(cleanUsername, copy);
-
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(`${STORAGE_BIO_PREFIX}${cleanUsername}`, JSON.stringify(copy));
-    } catch (err: unknown) {
-      return { success: false, error: err instanceof Error ? err.message : "Storage error" };
-    }
-  }
-
-  return { success: true };
-}
-
-/**
- * Awaits server-side durable persistence before updating local cache (BUG_0003 & ANALYSIS_0005)
- */
-export async function saveBioProfileAsync(profile: BioProfile): Promise<{ success: boolean; error?: string }> {
-  const cleanUsername = profile.username.toLowerCase().replace(/^@/, "");
-  const copy: BioProfile = JSON.parse(JSON.stringify(profile));
-
-  if (typeof window !== "undefined" || (typeof process !== "undefined" && process.env.NODE_ENV === "test")) {
-    try {
-      const res = await fetch(`/api/v1/bio/${cleanUsername}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(copy),
-      });
-
-      if (!res.ok) {
-        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-        return { success: false, error: errJson.error || `Server save failed (${res.status})` };
-      }
-    } catch (err: unknown) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : "Failed to connect to bio service",
-      };
-    }
-  }
-
-  return saveBioProfile(copy);
+export function resolveDisplayAvatarUrl(profile: Pick<BioProfile, "avatarUrl" | "resolvedAvatarUrl" | "studioAvatarUrl" | "legacyAvatarUrl">): string | null {
+  return profile.avatarUrl || profile.studioAvatarUrl || profile.legacyAvatarUrl || profile.resolvedAvatarUrl || null;
 }

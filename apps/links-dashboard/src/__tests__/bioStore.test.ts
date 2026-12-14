@@ -1,33 +1,31 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import { getBioProfile, isAssetLikeBioUsername, saveBioProfile, saveBioProfileAsync, resetBioStore } from "../lib/bioStore";
+import { describe, expect, it } from "vitest";
+import {
+  createEmptyBioProfile,
+  isAssetLikeBioUsername,
+  isValidBioUsername,
+  normalizeBioUsername,
+  resolveDisplayAvatarUrl,
+  sanitizeAvatarOverride,
+  sanitizeBioLinks,
+  usernameSeed,
+} from "../lib/bioStore";
 
-describe("BioStore Server Persistence (BUG_0006)", () => {
-  beforeEach(() => {
-    resetBioStore();
+describe("bio profile pure helpers", () => {
+  it("normalizes handles without fabricating a persona", () => {
+    expect(normalizeBioUsername("@Tymz")).toBe("tymz");
+    expect(normalizeBioUsername(" Creator_Name-01 ")).toBe("creator_name-01");
+    expect(normalizeBioUsername("links")).toBe("links");
+    expect(isValidBioUsername(normalizeBioUsername("links"))).toBe(false);
+    expect(isValidBioUsername(normalizeBioUsername("api"))).toBe(false);
   });
 
-  it("returns default profile for tymz initially", () => {
-    const profile = getBioProfile("tymz");
-    expect(profile.displayName).toBe("Tymz Pollack");
-    expect(profile.username).toBe("tymz");
-  });
-
-  it("persists saved edits in shared server store so SSR reads updated profile", () => {
-    const current = getBioProfile("tymz");
-    current.displayName = "New Display Name";
-    current.tagline = "Updated Tagline";
-
-    const res = saveBioProfile(current);
-    expect(res.success).toBe(true);
-
-    const reloaded = getBioProfile("tymz");
-    expect(reloaded.displayName).toBe("New Display Name");
-    expect(reloaded.tagline).toBe("Updated Tagline");
-  });
-
-  it("handles @ handle prefix cleanly", () => {
-    const profile = getBioProfile("@tymz");
-    expect(profile.username).toBe("tymz");
+  it("validates public bio usernames and reserved routes", () => {
+    expect(isValidBioUsername("creator")).toBe(true);
+    expect(isValidBioUsername("creator-name_01")).toBe(true);
+    expect(isValidBioUsername("x")).toBe(false);
+    expect(isValidBioUsername("bad handle")).toBe(false);
+    expect(isValidBioUsername("login")).toBe(false);
+    expect(isValidBioUsername("favicon.ico")).toBe(false);
   });
 
   it("treats dotted root asset names as reserved rather than bio usernames", () => {
@@ -38,33 +36,63 @@ describe("BioStore Server Persistence (BUG_0006)", () => {
     expect(isAssetLikeBioUsername("@creator")).toBe(false);
   });
 
-  it("propagates failure when server persistence fails in saveBioProfileAsync (ANALYSIS_0005)", async () => {
-    const originalFetch = global.fetch;
-    global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "DB connection timeout" }), { status: 500 }));
-
-    try {
-      const profile = getBioProfile("tymz");
-      profile.displayName = "Failed Update";
-      const res = await saveBioProfileAsync(profile);
-      expect(res.success).toBe(false);
-      expect(res.error).toContain("DB connection timeout");
-    } finally {
-      global.fetch = originalFetch;
-    }
+  it("creates an empty profile with no hard-coded links, bio, feed, or trust score", () => {
+    const profile = createEmptyBioProfile("creator");
+    expect(profile).toMatchObject({
+      username: "creator",
+      displayName: "",
+      avatarUrl: "",
+      avatarUserId: null,
+      studioAvatarUrl: null,
+      legacyAvatarUrl: null,
+      resolvedAvatarUrl: null,
+      links: [],
+      socials: {},
+    });
+    expect(profile.bio).toBe("");
+    expect(profile.tagline).toBe("");
+    expect(profile.rssFeedUrl).toBe("");
+    expect("trustScore" in profile).toBe(false);
   });
 
-  it("succeeds when server persistence confirms save in saveBioProfileAsync", async () => {
-    const originalFetch = global.fetch;
-    global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
+  it("rejects the incorrect legacy GitHub avatar and generated placeholder providers", () => {
+    expect(sanitizeAvatarOverride("https://avatars.githubusercontent.com/u/10200159?v=4")).toBe("");
+    expect(sanitizeAvatarOverride("https://api.dicebear.com/9.x/shapes/png?seed=x")).toBe("");
+    expect(sanitizeAvatarOverride("https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&h=200&fit=crop")).toBe("");
+    expect(sanitizeAvatarOverride("javascript:alert(1)")).toBe("");
+    expect(sanitizeAvatarOverride("https://cdn.example.com/avatar.png")).toBe("https://cdn.example.com/avatar.png");
+  });
 
-    try {
-      const profile = getBioProfile("tymz");
-      profile.displayName = "Confirmed Update";
-      const res = await saveBioProfileAsync(profile);
-      expect(res.success).toBe(true);
-      expect(getBioProfile("tymz").displayName).toBe("Confirmed Update");
-    } finally {
-      global.fetch = originalFetch;
-    }
+  it("sanitizes bio links to safe http(s) URLs", () => {
+    const links = sanitizeBioLinks([
+      { id: "safe", title: "Site", url: "https://example.com", isActive: true },
+      { id: "unsafe", title: "Bad", url: "javascript:alert(1)", isActive: true },
+      { title: "No id", url: "https://example.org", isActive: false },
+    ]);
+    expect(links).toHaveLength(2);
+    expect(links[0]).toMatchObject({ id: "safe", title: "Site", url: "https://example.com", isActive: true });
+    expect(links[1].id).toMatch(/^lnk-/);
+    expect(links[1].isActive).toBe(false);
+  });
+
+  it("resolves avatars in manual, studio, then legacy order", () => {
+    const base = createEmptyBioProfile("creator");
+    expect(resolveDisplayAvatarUrl(base)).toBeNull();
+
+    base.legacyAvatarUrl = "https://cdn.example.com/account.png";
+    expect(resolveDisplayAvatarUrl(base)).toBe("https://cdn.example.com/account.png");
+
+    base.studioAvatarUrl = "https://cdn.example.com/studio.png";
+    expect(resolveDisplayAvatarUrl(base)).toBe("https://cdn.example.com/studio.png");
+
+    base.avatarUrl = "https://cdn.example.com/manual.png";
+    expect(resolveDisplayAvatarUrl(base)).toBe("https://cdn.example.com/manual.png");
+  });
+
+  it("normalizes username candidates without generating external avatar URLs", () => {
+    expect(usernameSeed("creator")).toBe(usernameSeed("creator"));
+    expect(usernameSeed("creator")).not.toBe(usernameSeed("other"));
+    expect(usernameSeed("creator")).toBe("creator");
+    expect(usernameSeed("Creator Name")).toBe("creator-name");
   });
 });
