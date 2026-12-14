@@ -110,6 +110,24 @@ describe("parseRssXml", () => {
     expect(atomResult.items[0].link).toContain("https://example.com/atom-story");
   });
 
+  it("parses populated namespace-prefixed Atom feeds", () => {
+    const prefixedAtom = `<atom:feed xmlns:atom="http://www.w3.org/2005/Atom"><atom:entry><atom:title>Prefixed Atom Entry</atom:title><atom:link rel="alternate" href="https://example.com/prefixed-entry" /><atom:published>2026-12-14T12:00:00Z</atom:published></atom:entry></atom:feed>`;
+
+    const result = parseRssXml(prefixedAtom, 5);
+    expect(result.error).toBeUndefined();
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].title).toBe("Prefixed Atom Entry");
+    expect(result.items[0].link).toContain("https://example.com/prefixed-entry");
+  });
+
+  it("returns an error for incomplete feed documents instead of a false empty state", () => {
+    const incompleteRss = `<rss version="2.0"><channel><title>Broken</title><item><title>Truncated`;
+    const incompleteAtom = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Truncated`;
+
+    expect(parseRssXml(incompleteRss, 5).error).toBe("No valid RSS or Atom items found in feed");
+    expect(parseRssXml(incompleteAtom, 5).error).toBe("No valid RSS or Atom items found in feed");
+  });
+
   it("returns an empty item list for well-formed empty RSS and Atom feeds", () => {
     const emptyRss = `<rss version="2.0"><channel><title>Empty</title><link>https://example.com</link><description>No posts yet</description></channel></rss>`;
     const emptyAtom = `<feed xmlns="http://www.w3.org/2005/Atom"><title>Empty Atom</title></feed>`;
