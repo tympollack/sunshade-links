@@ -3,36 +3,67 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   DEFAULT_LINKS_PREFERENCES,
-  LINKS_PREFERENCES_STORAGE_KEY,
   LinksPreferences,
+  linksPreferencesStorageKey,
   normalizeLinksPreferences,
   parseStoredLinksPreferences,
 } from "@/lib/linksPreferences";
 
-export function useLinksPreferences() {
-  const [preferences, setPreferences] = useState<LinksPreferences>(DEFAULT_LINKS_PREFERENCES);
-  const [loaded, setLoaded] = useState(false);
+interface PreferencesState {
+  storageKey: string | null;
+  preferences: LinksPreferences;
+  loaded: boolean;
+}
+
+const INITIAL_STATE: PreferencesState = {
+  storageKey: null,
+  preferences: DEFAULT_LINKS_PREFERENCES,
+  loaded: false,
+};
+
+/**
+ * Loads browser-local dashboard preferences for one authenticated user.
+ * Preferences deliberately do not load or persist until a user id is known;
+ * otherwise one account's channel defaults would leak into another account on
+ * a shared browser profile.
+ */
+export function useLinksPreferences(userId?: string | null) {
+  const storageKey = userId ? linksPreferencesStorageKey(userId) : null;
+  const [state, setState] = useState<PreferencesState>(INITIAL_STATE);
 
   useEffect(() => {
-    try {
-      setPreferences(parseStoredLinksPreferences(window.localStorage.getItem(LINKS_PREFERENCES_STORAGE_KEY)));
-    } catch {
-      setPreferences(DEFAULT_LINKS_PREFERENCES);
+    if (!storageKey) {
+      setState(INITIAL_STATE);
+      return;
     }
-    setLoaded(true);
-  }, []);
+
+    let preferences = DEFAULT_LINKS_PREFERENCES;
+    try {
+      preferences = parseStoredLinksPreferences(window.localStorage.getItem(storageKey));
+    } catch {
+      preferences = DEFAULT_LINKS_PREFERENCES;
+    }
+    setState({ storageKey, preferences, loaded: true });
+  }, [storageKey]);
 
   const updatePreferences = useCallback((patch: Partial<LinksPreferences>) => {
-    setPreferences((current) => {
-      const next = normalizeLinksPreferences({ ...current, ...patch });
+    if (!storageKey) return;
+    setState((current) => {
+      const currentPreferences = current.storageKey === storageKey ? current.preferences : DEFAULT_LINKS_PREFERENCES;
+      const next = normalizeLinksPreferences({ ...currentPreferences, ...patch });
       try {
-        window.localStorage.setItem(LINKS_PREFERENCES_STORAGE_KEY, JSON.stringify(next));
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
       } catch {
         // Storage can be unavailable in hardened/private browsing contexts.
       }
-      return next;
+      return { storageKey, preferences: next, loaded: true };
     });
-  }, []);
+  }, [storageKey]);
 
-  return { preferences, loaded, updatePreferences };
+  const isCurrentKey = state.storageKey === storageKey;
+  return {
+    preferences: isCurrentKey ? state.preferences : DEFAULT_LINKS_PREFERENCES,
+    loaded: Boolean(storageKey && isCurrentKey && state.loaded),
+    updatePreferences,
+  };
 }

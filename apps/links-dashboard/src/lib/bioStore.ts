@@ -93,6 +93,11 @@ export const DEFAULT_BIO_PROFILES: Record<string, BioProfile> = {
 
 const STORAGE_BIO_PREFIX = "sunshade_bio_";
 
+export function isAssetLikeBioUsername(username: string): boolean {
+  const cleanUsername = username.toLowerCase().replace(/^@/, "");
+  return /\.[a-z0-9]+$/i.test(cleanUsername);
+}
+
 // Shared server-side / in-memory store so public server-rendered pages reflect saved edits (BUG_0006)
 const sharedServerBioProfiles = new Map<string, BioProfile>();
 

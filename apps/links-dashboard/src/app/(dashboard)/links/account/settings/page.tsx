@@ -8,22 +8,17 @@ import { GlassCard, Skeleton } from '@digitalcanopy/ui';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { sanitizeChannelTag } from '@/lib/linksPreferences';
 import { useLinksPreferences } from '@/lib/useLinksPreferences';
-
-function hubOriginForHostname(hostname: string): string {
-  return hostname.includes('-stag') || hostname.includes('staging')
-    ? 'https://hub-stag.sunshade.icu'
-    : 'https://hub.sunshade.icu';
-}
+import { linksEcosystemUrlsForHostname } from '@/lib/linksEcosystem';
 
 export default function SettingsPage() {
   const { session, loading, signOut } = useAuth();
-  const { preferences, loaded, updatePreferences } = useLinksPreferences();
+  const { preferences, loaded, updatePreferences } = useLinksPreferences(session?.user?.id);
   const [channelInput, setChannelInput] = useState('');
   const [saved, setSaved] = useState(false);
   const [hubOrigin, setHubOrigin] = useState('https://hub.sunshade.icu');
 
   useEffect(() => {
-    setHubOrigin(hubOriginForHostname(window.location.hostname));
+    setHubOrigin(linksEcosystemUrlsForHostname(window.location.hostname).hub);
   }, []);
 
   useEffect(() => {

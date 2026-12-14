@@ -3,7 +3,7 @@ export const runtime = "edge";
 import React from "react";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getBioProfile, saveBioProfile, BioTheme, BioProfile } from "@/lib/bioStore";
+import { getBioProfile, isAssetLikeBioUsername, saveBioProfile, BioTheme, BioProfile } from "@/lib/bioStore";
 import { getServiceSupabase } from "@/lib/supabase";
 import { RssFeedBlock } from "@/components/bio/blocks/RssFeedBlock";
 import { ShieldCheck, Globe, Mail, ExternalLink } from "lucide-react";
@@ -67,6 +67,7 @@ interface PageProps {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { username } = await params;
+  if (!username || isAssetLikeBioUsername(username)) notFound();
   const profile = await fetchAuthoritativeBioProfile(username);
 
   return {
@@ -127,7 +128,7 @@ const THEME_STYLES: Record<BioTheme, { bg: string; card: string; hover: string; 
 
 export default async function BioProfilePage({ params }: PageProps) {
   const { username } = await params;
-  if (!username) notFound();
+  if (!username || isAssetLikeBioUsername(username)) notFound();
 
   const profile = await fetchAuthoritativeBioProfile(username);
   const theme = THEME_STYLES[profile.theme] || THEME_STYLES.slate;

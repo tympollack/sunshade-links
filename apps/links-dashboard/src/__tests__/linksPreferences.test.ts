@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_LINKS_PREFERENCES,
+  linksPreferencesStorageKey,
   normalizeLinksPreferences,
   parseStoredLinksPreferences,
   sanitizeChannelTag,
@@ -25,5 +26,13 @@ describe("linksPreferences", () => {
     expect(sanitizeChannelTag(" X-Post_1 ")).toBe("x-post_1");
     expect(sanitizeChannelTag("!!!")).toBe("");
     expect(sanitizeChannelTag(undefined, "fallback")).toBe("fallback");
+  });
+
+  it("namespaces persisted preferences by authenticated user", () => {
+    const alice = linksPreferencesStorageKey("alice-user-id");
+    const bob = linksPreferencesStorageKey("bob-user-id");
+    expect(alice).not.toBe(bob);
+    expect(alice).toContain("alice-user-id");
+    expect(bob).toContain("bob-user-id");
   });
 });

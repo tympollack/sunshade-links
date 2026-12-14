@@ -70,7 +70,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
   const [newChannel, setNewChannel] = useState("");
   const [newDestination, setNewDestination] = useState("");
   const [linksDomain, setLinksDomain] = useState(PRODUCTION_LINKS_DOMAIN);
-  const { preferences } = useLinksPreferences();
+  const { preferences } = useLinksPreferences(session?.user?.id);
 
   useEffect(() => {
     setLinksDomain(resolveLinksDomain(window.location.hostname));

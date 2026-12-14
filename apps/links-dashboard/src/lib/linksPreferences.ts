@@ -7,6 +7,10 @@ export interface LinksPreferences {
 
 export const LINKS_PREFERENCES_STORAGE_KEY = "sunshade-links-preferences-v1";
 
+export function linksPreferencesStorageKey(userId: string): string {
+  return `${LINKS_PREFERENCES_STORAGE_KEY}:user:${userId}`;
+}
+
 export const DEFAULT_LINKS_PREFERENCES: LinksPreferences = {
   density: "comfortable",
   defaultChannelTag: "",
