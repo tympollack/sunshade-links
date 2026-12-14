@@ -22,9 +22,12 @@ export function RssFeedBlock({ feedUrl, maxItems = 3, initialItems = [] }: RssFe
     async function load() {
       try {
         setLoading(true);
+        setError(null);
+        setItems([]);
         const result: RssFeedResult = await fetchRssFeed(feedUrl, maxItems);
         if (mounted) {
           if (result.error) {
+            setItems([]);
             setError(result.error);
           } else {
             setItems(result.items);

@@ -3,7 +3,7 @@
 export const runtime = 'edge';
 
 import Link from 'next/link';
-import { GlassCard, Skeleton } from '@digitalcanopy/ui';
+import { AvatarChip, GlassCard, Skeleton } from '@digitalcanopy/ui';
 import { useAuth } from '@/components/auth/AuthProvider';
 
 function metadataValue(metadata: unknown, keys: string[]): string | null {
@@ -77,13 +77,16 @@ export default function ProfilePage() {
 
       <GlassCard padding="lg" className="mt-6">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-          {avatarUrl ? (
-            <img src={avatarUrl} alt="" className="h-20 w-20 rounded-2xl border border-amber-500/30 object-cover" />
-          ) : (
-            <div className="flex h-20 w-20 items-center justify-center rounded-2xl border border-amber-500/30 bg-amber-500/10 text-2xl font-bold text-amber-300" aria-hidden="true">
-              {displayName.slice(0, 1).toUpperCase()}
-            </div>
-          )}
+          <AvatarChip
+            userId={user.id}
+            fallbackUrl={avatarUrl}
+            displayName={displayName}
+            resolution="profile"
+            size={80}
+            shape="rounded"
+            bordered={false}
+            className="border border-amber-500/30 bg-slate-900"
+          />
           <div className="min-w-0">
             <h2 className="truncate text-xl font-semibold text-white">{displayName}</h2>
             <p className="mt-1 break-all text-sm text-slate-300">{user.email || 'No email exposed by identity provider'}</p>
