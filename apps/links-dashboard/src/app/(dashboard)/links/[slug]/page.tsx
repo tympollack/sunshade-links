@@ -10,7 +10,8 @@ import { ChannelRow, ChannelData, formatVanityUrl } from "@/components/links/Cha
 import { TrustBadge } from "@/components/trust/TrustBadge";
 import { TrustDrawer } from "@/components/trust/TrustDrawer";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { fetchAllLinkRows } from "@/lib/linkRowsClient";
+import { useLinkRows } from "@/lib/useLinkRows";
+import { useLinksPreferences } from "@/lib/useLinksPreferences";
 import { PRODUCTION_LINKS_DOMAIN, resolveLinksDomain } from "@/lib/linksDomain";
 
 interface PageProps {
@@ -51,8 +52,14 @@ export default function LinkChannelsPage({ params }: PageProps) {
   const unwrappedParams = React.use(params);
   const slug = unwrappedParams.slug;
   const { session, loading: authLoading, authFetch } = useAuth();
-  const [rows, setRows] = useState<ApiLinkRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const rowsQuery = `slug=${encodeURIComponent(slug)}`;
+  const {
+    rows,
+    loading,
+    refreshing,
+    error: loadError,
+    reload,
+  } = useLinkRows<ApiLinkRow>({ session, authLoading, authFetch, query: rowsQuery });
   const [error, setError] = useState<string | null>(null);
   const [selectedChannel, setSelectedChannel] = useState<ChannelData | null>(null);
   const [trustRow, setTrustRow] = useState<ApiLinkRow | null>(null);
@@ -63,31 +70,11 @@ export default function LinkChannelsPage({ params }: PageProps) {
   const [newChannel, setNewChannel] = useState("");
   const [newDestination, setNewDestination] = useState("");
   const [linksDomain, setLinksDomain] = useState(PRODUCTION_LINKS_DOMAIN);
-
-  const load = useCallback(async () => {
-    if (!session) {
-      setRows([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      setRows(await fetchAllLinkRows<ApiLinkRow>(authFetch, `slug=${encodeURIComponent(slug)}`));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load link");
-    } finally {
-      setLoading(false);
-    }
-  }, [authFetch, session, slug]);
+  const { preferences } = useLinksPreferences();
 
   useEffect(() => {
     setLinksDomain(resolveLinksDomain(window.location.hostname));
   }, []);
-
-  useEffect(() => {
-    if (!authLoading) void load();
-  }, [authLoading, load]);
 
   const channels = useMemo(() => rows.map(toChannel), [rows]);
   const directRow = rows.find((row) => (row.channel_tag || "direct") === "direct");
@@ -95,6 +82,10 @@ export default function LinkChannelsPage({ params }: PageProps) {
   const campaignTrust = canonicalRow?.trust_score ?? 100;
   const totalClicks = rows.reduce((sum, row) => sum + Number(row.clicks ?? row.total_clicks ?? 0), 0);
 
+  const openCreateModal = useCallback(() => {
+    if (!newChannel && preferences.defaultChannelTag) setNewChannel(preferences.defaultChannelTag);
+    setCreateOpen(true);
+  }, [newChannel, preferences.defaultChannelTag]);
   const closeCreateModal = useCallback(() => setCreateOpen(false), []);
   const closeDeleteModal = useCallback(() => setDeleteTarget(null), []);
   const closeQrModal = useCallback(() => setSelectedChannel(null), []);
@@ -133,7 +124,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
       setCreateOpen(false);
       setNewChannel("");
       setNewDestination("");
-      await load();
+      await reload({ invalidateOthers: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Create failed");
     } finally {
@@ -150,7 +141,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) throw new Error(json.error || `Delete failed (${res.status})`);
       setDeleteTarget(null);
-      await load();
+      await reload({ invalidateOthers: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Delete failed");
     } finally {
@@ -178,12 +169,16 @@ export default function LinkChannelsPage({ params }: PageProps) {
     <main className="mx-auto min-h-[calc(100dvh-57px)] w-full max-w-4xl p-4 sm:p-6 pb-[env(safe-area-inset-bottom,24px)]">
       <div className="flex items-center justify-between gap-3">
         <Link href="/links" className="text-xs font-mono text-slate-400 hover:text-slate-100">← Back to links</Link>
-        <button type="button" onClick={() => setCreateOpen(true)} className="min-h-9 rounded-md bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400">
+        <button type="button" onClick={openCreateModal} className="min-h-9 rounded-md bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400">
           + Add Channel
         </button>
       </div>
 
-      {error && <div role="alert" className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{error}</div>}
+      {refreshing && rows.length > 0 ? (
+        <p className="mt-2 text-[11px] font-mono text-slate-500" role="status">Refreshing in background…</p>
+      ) : null}
+
+      {(error || loadError) && <div role="alert" className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{error || loadError}</div>}
 
       {loading ? (
         <div className="mt-6 space-y-3"><Skeleton height={96} /><Skeleton height={70} /><Skeleton height={70} /></div>
@@ -222,6 +217,7 @@ export default function LinkChannelsPage({ params }: PageProps) {
                   }}
                   onOpenQr={openQr}
                   onOpenTrust={() => row && setTrustRow(row)}
+                  density={preferences.density}
                 />
               );
             })}

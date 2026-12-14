@@ -3,6 +3,7 @@ import "./globals.css";
 import { LinksTelemetryProvider } from "../components/LinksTelemetryProvider";
 import { AuthProvider } from "../components/auth/AuthProvider";
 import { SiteHeader } from "../components/layout/SiteHeader";
+import { LinksSiteFooter } from "../components/layout/LinksSiteFooter";
 
 export const metadata = {
   title: "SunShade Links · links.sunshade.icu",
@@ -24,8 +25,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="h-full bg-slate-950 text-slate-100 font-sans selection:bg-amber-500/30 selection:text-amber-200">
         <AuthProvider>
           <LinksTelemetryProvider>
-            <SiteHeader />
-            {children}
+            <div className="flex min-h-dvh flex-col">
+              <SiteHeader />
+              <div className="flex-1">{children}</div>
+              <LinksSiteFooter />
+            </div>
           </LinksTelemetryProvider>
         </AuthProvider>
       </body>

@@ -21,6 +21,7 @@ export interface ChannelRowProps {
   onDelete?: (id: string) => void;
   onOpenQr?: (data: ChannelData) => void;
   onOpenTrust?: (data: ChannelData) => void;
+  density?: "comfortable" | "compact";
 }
 
 export function formatVanityUrl(slug: string, channel: string, domain = "links.sunshade.icu"): string {
@@ -38,6 +39,7 @@ export function ChannelRow({
   onDelete,
   onOpenQr,
   onOpenTrust,
+  density = "comfortable",
 }: ChannelRowProps) {
   const [copied, setCopied] = useState(false);
   const fullUrl = formatVanityUrl(data.slug, data.channel, domain);
@@ -64,7 +66,9 @@ export function ChannelRow({
 
   return (
     <div
-      className="group relative flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg border border-slate-800 bg-slate-900/60 hover:bg-slate-900/90 transition-all text-sm"
+      className={`group relative flex flex-col sm:flex-row sm:items-center justify-between rounded-lg border border-slate-800 bg-slate-900/60 hover:bg-slate-900/90 transition-all ${
+        density === "compact" ? "gap-2 p-2 text-[13px]" : "gap-3 p-3.5 text-sm"
+      }`}
       data-testid="channel-row"
     >
       <div className="flex items-center gap-3 min-w-0">

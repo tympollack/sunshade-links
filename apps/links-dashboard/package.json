@@ -15,7 +15,7 @@
     "@digitalcanopy/health": "^0.2.1",
     "@digitalcanopy/links": "^1.0.0",
     "@digitalcanopy/supabase": "^0.1.0",
-    "@digitalcanopy/ui": "^0.4.0",
+    "@digitalcanopy/ui": "^0.4.1",
     "@sunshade/htn-trust-engine": "*",
     "@supabase/ssr": "^0.12.0",
     "@supabase/supabase-js": "^2.49.1",
