@@ -64,6 +64,15 @@ jobs:
           fi
           echo "Isolated staging Supabase credentials configured."
 
+      - name: Verify Cloudflare Pages Dashboard Build (Pull Request)
+        if: github.event_name == 'pull_request'
+        run: |
+          cd apps/links-dashboard
+          npx --yes --legacy-peer-deps @cloudflare/next-on-pages --outdir .vercel/output/static
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+
       - name: Deploy Edge Worker (Staging)
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/staging'
         uses: cloudflare/wrangler-action@v3
