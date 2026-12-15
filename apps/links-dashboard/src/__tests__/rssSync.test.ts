@@ -61,6 +61,91 @@ describe("parseRssXml", () => {
     expect(result.items[0].link).toContain("channel=bio_rss");
   });
 
+
+  it("rejects non-http feed item links", () => {
+    expect(wrapFeedLink("javascript:alert(1)")).toBe("");
+    expect(wrapFeedLink("data:text/html,alert(1)")).toBe("");
+    expect(wrapFeedLink("file:///etc/passwd")).toBe("");
+
+    const result = parseRssXml(
+      `<rss version="2.0"><channel><item><title>Unsafe</title><link>javascript:alert(1)</link></item></channel></rss>`,
+      5
+    );
+    expect(result.items).toHaveLength(0);
+  });
+
+
+  it("preserves scheme-relative feed item links using https", () => {
+    expect(wrapFeedLink("//blog.example.com/post")).toContain("https://blog.example.com/post");
+
+    const result = parseRssXml(
+      `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Scheme Relative</title><link href="//blog.example.com/latest" /></entry></feed>`,
+      5
+    );
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].link).toContain("https://blog.example.com/latest");
+  });
+
+  it("scans malformed feeds without nested backtracking", () => {
+    const malformed = `${"<item".repeat(20000)}<title>missing close</title>`;
+    const result = parseRssXml(malformed, 5);
+    expect(result.items).toHaveLength(0);
+  });
+
+
+  it("preserves feed item offsets when content contains Unicode case-expanding characters", () => {
+    const rss = `<rss version="2.0"><channel><item><title>İstanbul release</title><link>https://example.com/story</link></item></channel></rss>`;
+    const atom = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>İstanbul update</title><link rel="alternate" href="https://example.com/atom-story" /></entry></feed>`;
+
+    const rssResult = parseRssXml(rss, 5);
+    expect(rssResult.error).toBeUndefined();
+    expect(rssResult.items).toHaveLength(1);
+    expect(rssResult.items[0].title).toBe("İstanbul release");
+    expect(rssResult.items[0].link).toContain("https://example.com/story");
+
+    const atomResult = parseRssXml(atom, 5);
+    expect(atomResult.error).toBeUndefined();
+    expect(atomResult.items).toHaveLength(1);
+    expect(atomResult.items[0].title).toBe("İstanbul update");
+    expect(atomResult.items[0].link).toContain("https://example.com/atom-story");
+  });
+
+  it("parses populated namespace-prefixed Atom feeds", () => {
+    const prefixedAtom = `<atom:feed xmlns:atom="http://www.w3.org/2005/Atom"><atom:entry><atom:title>Prefixed Atom Entry</atom:title><atom:link rel="alternate" href="https://example.com/prefixed-entry" /><atom:published>2026-12-14T12:00:00Z</atom:published></atom:entry></atom:feed>`;
+
+    const result = parseRssXml(prefixedAtom, 5);
+    expect(result.error).toBeUndefined();
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].title).toBe("Prefixed Atom Entry");
+    expect(result.items[0].link).toContain("https://example.com/prefixed-entry");
+  });
+
+  it("returns an error for incomplete feed documents instead of a false empty state", () => {
+    const incompleteRss = `<rss version="2.0"><channel><title>Broken</title><item><title>Truncated`;
+    const incompleteAtom = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Truncated`;
+
+    expect(parseRssXml(incompleteRss, 5).error).toBe("No valid RSS or Atom items found in feed");
+    expect(parseRssXml(incompleteAtom, 5).error).toBe("No valid RSS or Atom items found in feed");
+  });
+
+  it("returns an empty item list for well-formed empty RSS and Atom feeds", () => {
+    const emptyRss = `<rss version="2.0"><channel><title>Empty</title><link>https://example.com</link><description>No posts yet</description></channel></rss>`;
+    const emptyAtom = `<feed xmlns="http://www.w3.org/2005/Atom"><title>Empty Atom</title></feed>`;
+
+    expect(parseRssXml(emptyRss, 5)).toEqual({ items: [] });
+    expect(parseRssXml(emptyAtom, 5)).toEqual({ items: [] });
+  });
+
+  it("rejects over-limit feed item links instead of truncating their destinations", () => {
+    const longPath = "a".repeat(2100);
+    const result = parseRssXml(
+      `<rss version="2.0"><channel><item><title>Long link</title><link>https://example.com/${longPath}</link></item></channel></rss>`,
+      5
+    );
+
+    expect(result.items).toHaveLength(0);
+  });
+
   it("returns error for invalid non-feed content", () => {
     const result = parseRssXml("<html><body>Just HTML</body></html>", 5);
     expect(result.items).toHaveLength(0);
@@ -80,5 +165,45 @@ describe("fetchRssFeed", () => {
     const result = await fetchRssFeed("https://test.com/rss", 2, mockFetch as any);
     expect(result.items).toHaveLength(1);
     expect(result.items[0].title).toBe("Fetched Post");
+  });
+});
+
+describe("fetchRssFeed secure redirects", () => {
+  it("validates redirect targets before following them", async () => {
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 302,
+        headers: { location: "http://127.0.0.1/internal.xml" },
+      }));
+    const validateUrl = vi.fn()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+
+    const result = await fetchRssFeed("https://example.com/feed.xml", 2, mockFetch as any, { validateUrl });
+
+    expect(result.error).toBe("Feed URL is not publicly routable");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(validateUrl).toHaveBeenNthCalledWith(2, "http://127.0.0.1/internal.xml");
+  });
+
+  it("follows validated redirects and parses the final feed", async () => {
+    const xml = `<rss version="2.0"><channel><item><title>Redirected Post</title><link>https://example.com/post</link></item></channel></rss>`;
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 301,
+        headers: { location: "/feed.xml" },
+      }))
+      .mockResolvedValueOnce(new Response(xml, { status: 200 }));
+
+    const result = await fetchRssFeed("https://example.com/rss", 2, mockFetch as any, {
+      validateUrl: async () => true,
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.items[0]?.title).toBe("Redirected Post");
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      "https://example.com/feed.xml",
+      expect.objectContaining({ redirect: "manual" })
+    );
   });
 });

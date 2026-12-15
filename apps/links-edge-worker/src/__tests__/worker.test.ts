@@ -434,6 +434,98 @@ describe("Worker Fetch Handler", () => {
     expect(res3.status).toBe(403);
   });
 
+  it("redirects a custom-domain root to the tenant's current published bio handle", async () => {
+    (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
+      hostname: "go.example.com",
+      tenant_id: "49316320-0000-4000-8000-000000000002",
+      is_active: true,
+      ssl_status: "active",
+    });
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(JSON.stringify([{ username: "creator" }]), { status: 200 }));
+    global.fetch = fetchSpy;
+
+    try {
+      const res = await worker.fetch(new Request("https://go.example.com/"), mockEnv, mockCtx);
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("https://links.sunshade.icu/@creator");
+      expect(String(fetchSpy.mock.calls[0][0])).toContain("/rest/v1/bio_profiles?");
+      expect(String(fetchSpy.mock.calls[0][0])).toContain("tenant_id=eq.49316320-0000-4000-8000-000000000002");
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it("chooses custom-domain bio origins from worker environment rather than customer hostname", async () => {
+    const originalFetch = global.fetch;
+
+    try {
+      (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
+        hostname: "links-stagecraft.com",
+        tenant_id: "tenant_prod",
+        is_active: true,
+        ssl_status: "active",
+      });
+      mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links.pages.dev";
+      global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([{ username: "stagecraft" }]), { status: 200 }));
+      const productionRes = await worker.fetch(new Request("https://links-stagecraft.com/"), mockEnv, mockCtx);
+      expect(productionRes.headers.get("location")).toBe("https://links.sunshade.icu/@stagecraft");
+
+      (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
+        hostname: "go.example.com",
+        tenant_id: "tenant_staging",
+        is_active: true,
+        ssl_status: "active",
+      });
+      mockEnv.DASHBOARD_ORIGIN = "https://staging.sunshade-links.pages.dev";
+      global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([{ username: "creator" }]), { status: 200 }));
+      const stagingRes = await worker.fetch(new Request("https://go.example.com/"), mockEnv, mockCtx);
+      expect(stagingRes.headers.get("location")).toBe("https://links-stag.sunshade.icu/@creator");
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it("uses the renamed published bio handle for custom-domain root redirects", async () => {
+    (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
+      hostname: "go.example.com",
+      tenant_id: "49316320-0000-4000-8000-000000000002",
+      is_active: true,
+      ssl_status: "active",
+    });
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(JSON.stringify([{ username: "renamed-creator" }]), { status: 200 }));
+    global.fetch = fetchSpy;
+
+    try {
+      const res = await worker.fetch(new Request("https://go.example.com/"), mockEnv, mockCtx);
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("https://links.sunshade.icu/@renamed-creator");
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it("returns 404 at a custom-domain root when no published bio exists", async () => {
+    (mockEnv.LINKS_KV.get as any).mockResolvedValueOnce({
+      hostname: "go.example.com",
+      tenant_id: "49316320-0000-4000-8000-000000000002",
+      is_active: true,
+      ssl_status: "active",
+    });
+    const originalFetch = global.fetch;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(JSON.stringify([]), { status: 200 }));
+    global.fetch = fetchSpy;
+
+    try {
+      const res = await worker.fetch(new Request("https://go.example.com/"), mockEnv, mockCtx);
+      expect(res.status).toBe(404);
+      expect(await res.text()).toContain("Bio profile not found");
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
   it("proxies the platform root to the public product home", async () => {
     mockEnv.DASHBOARD_ORIGIN = "https://sunshade-links-dashboard.pages.dev";
     const originalFetch = global.fetch;

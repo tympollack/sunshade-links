@@ -6,6 +6,8 @@ export interface AuthContext {
   userId: string;
   role: "admin" | "member" | "service_role";
   authType: "api_key" | "jwt" | "dev";
+  email?: string | null;
+  userMetadata?: Record<string, unknown>;
 }
 
 export class AuthError extends Error {
@@ -270,6 +272,10 @@ async function verifyJwtToken(token: string): Promise<AuthContext> {
       userId: data.user.id,
       role: workspaceRole === "owner" || workspaceRole === "admin" ? "admin" : "member",
       authType: "jwt",
+      email: data.user.email ?? null,
+      userMetadata: (data.user.user_metadata && typeof data.user.user_metadata === "object"
+        ? data.user.user_metadata
+        : {}) as Record<string, unknown>,
     };
   } catch (err: unknown) {
     if (err instanceof AuthError) throw err;

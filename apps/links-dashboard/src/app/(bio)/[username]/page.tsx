@@ -3,46 +3,38 @@ export const runtime = "edge";
 import React from "react";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getBioProfile, isAssetLikeBioUsername, saveBioProfile, BioTheme, BioProfile } from "@/lib/bioStore";
+import {
+  BioTheme,
+  BioProfile,
+  isAssetLikeBioUsername,
+  isValidBioUsername,
+  normalizeBioUsername,
+  resolveDisplayAvatarUrl,
+} from "@/lib/bioStore";
+import {
+  fetchBioProfileByUsername,
+  hydrateBioProfileAvatar,
+  mapBioProfileRow,
+} from "@/lib/bioService";
 import { getServiceSupabase } from "@/lib/supabase";
+import { isPubliclyRoutableFeedUrl } from "@/lib/feedSecurity";
+import { fetchRssFeed } from "@/lib/rssSync";
 import { RssFeedBlock } from "@/components/bio/blocks/RssFeedBlock";
-import { ShieldCheck, Globe, Mail, ExternalLink } from "lucide-react";
+import { AvatarChip } from "@digitalcanopy/ui";
+import { Globe, Mail, ExternalLink, Bird, Gamepad2 } from "lucide-react";
 
-async function fetchAuthoritativeBioProfile(username: string): Promise<BioProfile> {
-  const cleanUsername = decodeURIComponent(username).toLowerCase().replace(/^@/, "");
+async function fetchAuthoritativeBioProfile(username: string): Promise<BioProfile | null> {
+  const cleanUsername = normalizeBioUsername(decodeURIComponent(username));
+  if (!cleanUsername || !isValidBioUsername(cleanUsername)) return null;
 
-  try {
-    const supabase = getServiceSupabase();
-    const { data, error } = await supabase
-      .schema("links" as any)
-      .from("bio_profiles")
-      .select("*")
-      .eq("username", cleanUsername)
-      .maybeSingle();
-
-    if (!error && data) {
-      const defaultProf = getBioProfile(cleanUsername);
-      const profile: BioProfile = {
-        ...defaultProf,
-        username: data.username,
-        displayName: data.display_name || defaultProf.displayName,
-        bio: data.bio_text ?? defaultProf.bio,
-        avatarUrl: data.avatar_url ?? defaultProf.avatarUrl,
-        theme: (data.theme_config?.theme as any) || defaultProf.theme,
-        links: data.theme_config?.links || defaultProf.links || [],
-        tagline: data.theme_config?.tagline ?? defaultProf.tagline,
-        socials: data.theme_config?.socials || defaultProf.socials || {},
-        rssFeedUrl: data.theme_config?.rssFeedUrl ?? defaultProf.rssFeedUrl,
-        trustScore: defaultProf.trustScore ?? 85,
-      };
-      saveBioProfile(profile);
-      return profile;
-    }
-  } catch {
-    // Supabase client or DB read fallback
+  const supabase = getServiceSupabase();
+  const { row, error } = await fetchBioProfileByUsername(supabase, cleanUsername);
+  if (error) {
+    throw new Error(`Failed to load bio profile: ${error}`);
   }
+  if (!row || row.is_published === false) return null;
 
-  return getBioProfile(cleanUsername);
+  return hydrateBioProfileAvatar(supabase, mapBioProfileRow(row));
 }
 
 function GithubIcon(props: React.SVGProps<SVGSVGElement>) {
@@ -69,6 +61,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { username } = await params;
   if (!username || isAssetLikeBioUsername(username)) notFound();
   const profile = await fetchAuthoritativeBioProfile(username);
+  if (!profile) notFound();
+  const avatarUrl = resolveDisplayAvatarUrl(profile);
 
   return {
     title: `${profile.displayName} (@${profile.username}) — SunShade Bio`,
@@ -76,21 +70,25 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     openGraph: {
       title: `${profile.displayName} (@${profile.username})`,
       description: profile.bio || profile.tagline,
-      images: [
-        {
-          url: profile.avatarUrl,
-          width: 400,
-          height: 400,
-          alt: profile.displayName,
-        },
-      ],
+      ...(avatarUrl
+        ? {
+            images: [
+              {
+                url: avatarUrl,
+                width: 400,
+                height: 400,
+                alt: profile.displayName,
+              },
+            ],
+          }
+        : {}),
       type: "profile",
     },
     twitter: {
       card: "summary",
       title: profile.displayName,
       description: profile.bio || profile.tagline,
-      images: [profile.avatarUrl],
+      ...(avatarUrl ? { images: [avatarUrl] } : {}),
     },
   };
 }
@@ -131,32 +129,32 @@ export default async function BioProfilePage({ params }: PageProps) {
   if (!username || isAssetLikeBioUsername(username)) notFound();
 
   const profile = await fetchAuthoritativeBioProfile(username);
+  if (!profile) notFound();
   const theme = THEME_STYLES[profile.theme] || THEME_STYLES.slate;
+  const rssFeed = profile.rssFeedUrl
+    ? await fetchRssFeed(profile.rssFeedUrl, 3, fetch, {
+        validateUrl: (url) => isPubliclyRoutableFeedUrl(url),
+      })
+    : null;
 
   return (
     <div className={`min-h-[100dvh] w-full flex flex-col items-center justify-between p-4 sm:p-8 ${theme.bg}`}>
       <main className="w-full max-w-md mx-auto flex flex-col items-center text-center space-y-6 pt-8 pb-12">
-        {/* Avatar & Badges */}
         <div className="relative group">
           <div className="w-24 h-24 rounded-full p-1 bg-gradient-to-tr from-amber-500 via-rose-500 to-indigo-500 shadow-xl overflow-hidden">
-            <img
-              src={profile.avatarUrl}
-              alt={profile.displayName}
-              className="w-full h-full object-cover rounded-full bg-slate-900"
+            <AvatarChip
+              userId={null}
+              src={profile.avatarUrl || profile.studioAvatarUrl || null}
+              fallbackUrl={profile.avatarUrl ? profile.studioAvatarUrl || profile.legacyAvatarUrl : profile.legacyAvatarUrl}
+              displayName={profile.displayName}
+              resolution="profile"
+              size={88}
+              bordered={false}
+              className="h-full w-full bg-slate-900"
             />
           </div>
-          {profile.trustScore >= 80 && (
-            <div
-              title={`Trust Score: ${profile.trustScore}/100`}
-              className="absolute -bottom-1 -right-1 flex items-center gap-1 bg-emerald-500/90 text-slate-950 text-[10px] font-bold px-2 py-0.5 rounded-full shadow-lg border border-emerald-300"
-            >
-              <ShieldCheck className="w-3 h-3" />
-              <span>{profile.trustScore}</span>
-            </div>
-          )}
         </div>
 
-        {/* Identity Headings */}
         <div className="space-y-1.5">
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white flex items-center justify-center gap-2">
             {profile.displayName}
@@ -172,7 +170,6 @@ export default async function BioProfilePage({ params }: PageProps) {
           )}
         </div>
 
-        {/* Social Link Badges */}
         {Object.values(profile.socials).some(Boolean) && (
           <div className="flex items-center justify-center gap-3 py-1">
             {profile.socials.website && (
@@ -208,6 +205,28 @@ export default async function BioProfilePage({ params }: PageProps) {
                 <TwitterIcon className="w-4 h-4" />
               </a>
             )}
+            {profile.socials.bluesky && (
+              <a
+                href={profile.socials.bluesky}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-2 rounded-full bg-slate-900/60 border border-slate-800 hover:text-white hover:border-slate-600 transition"
+                aria-label="Bluesky"
+              >
+                <Bird className="w-4 h-4" />
+              </a>
+            )}
+            {profile.socials.discord && (
+              <a
+                href={profile.socials.discord}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-2 rounded-full bg-slate-900/60 border border-slate-800 hover:text-white hover:border-slate-600 transition"
+                aria-label="Discord"
+              >
+                <Gamepad2 className="w-4 h-4" />
+              </a>
+            )}
             {profile.socials.email && (
               <a
                 href={`mailto:${profile.socials.email}`}
@@ -220,10 +239,9 @@ export default async function BioProfilePage({ params }: PageProps) {
           </div>
         )}
 
-        {/* Link Cards List */}
         <div className="w-full space-y-3 pt-2">
           {profile.links
-            .filter((l) => l.isActive)
+            .filter((link) => link.isActive)
             .map((link) => (
               <a
                 key={link.id}
@@ -238,13 +256,17 @@ export default async function BioProfilePage({ params }: PageProps) {
             ))}
         </div>
 
-        {/* RSS Feed Block (if enabled) */}
         {profile.rssFeedUrl && (
-          <RssFeedBlock feedUrl={profile.rssFeedUrl} maxItems={3} />
+          <RssFeedBlock
+            feedUrl={profile.rssFeedUrl}
+            maxItems={3}
+            initialItems={rssFeed?.items || []}
+            initialError={rssFeed?.error || null}
+            disableClientFetch
+          />
         )}
       </main>
 
-      {/* Footer Branding */}
       <footer className="py-6 text-center text-xs opacity-50 font-mono">
         <a
           href="https://sunshade.icu"

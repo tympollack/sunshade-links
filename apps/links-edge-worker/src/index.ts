@@ -41,6 +41,39 @@ interface ClickCounterResponse {
   count: number;
 }
 
+function canonicalBioOrigin(env: Env): string {
+  const dashboardOrigin = env.DASHBOARD_ORIGIN || "";
+  const isStaging = dashboardOrigin.includes("-stag") || dashboardOrigin.includes("staging");
+  return isStaging ? "https://links-stag.sunshade.icu" : "https://links.sunshade.icu";
+}
+
+async function fetchPublishedBioUsername(env: Env, tenantId: string): Promise<string | null> {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return null;
+  try {
+    const query = new URLSearchParams({
+      tenant_id: `eq.${tenantId}`,
+      is_published: "eq.true",
+      select: "username",
+      limit: "1",
+    });
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/bio_profiles?${query.toString()}`, {
+      headers: {
+        apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+        "Accept-Profile": "links",
+      },
+    });
+    if (!response.ok) return null;
+    const rows = await response.json() as Array<{ username?: unknown }>;
+    const username = rows[0]?.username;
+    if (typeof username !== "string") return null;
+    const clean = username.trim().toLowerCase();
+    return /^[a-z0-9](?:[a-z0-9_-]{1,30}[a-z0-9])$/.test(clean) ? clean : null;
+  } catch {
+    return null;
+  }
+}
+
 export class ClickCounter {
   constructor(
     private readonly state: DurableObjectState,
@@ -450,8 +483,11 @@ export default {
         return new Response("Custom domain is inactive or SSL is pending", { status: 403 });
       }
       if (pathname === "/" || pathname === "") {
-        // Route custom domain root to bio profile
-        return Response.redirect(`https://links.sunshade.icu/@${customDomain.tenant_id}`, 302);
+        const bioUsername = await fetchPublishedBioUsername(env, customDomain.tenant_id);
+        if (!bioUsername) {
+          return new Response("Bio profile not found", { status: 404 });
+        }
+        return Response.redirect(`${canonicalBioOrigin(env)}/@${encodeURIComponent(bioUsername)}`, 302);
       }
     }
 

@@ -4,27 +4,63 @@ import React, { useEffect, useState } from "react";
 import { RssFeedItem, RssFeedResult, fetchRssFeed } from "@/lib/rssSync";
 import { Rss, ExternalLink } from "lucide-react";
 
+const EMPTY_ITEMS: RssFeedItem[] = [];
+
 interface RssFeedBlockProps {
   feedUrl: string;
   maxItems?: number;
   initialItems?: RssFeedItem[];
+  initialError?: string | null;
+  useProxy?: boolean;
+  disableClientFetch?: boolean;
 }
 
-export function RssFeedBlock({ feedUrl, maxItems = 3, initialItems = [] }: RssFeedBlockProps) {
+export function RssFeedBlock({
+  feedUrl,
+  maxItems = 3,
+  initialItems = EMPTY_ITEMS,
+  initialError = null,
+  useProxy = false,
+  disableClientFetch = false,
+}: RssFeedBlockProps) {
   const [items, setItems] = useState<RssFeedItem[]>(initialItems);
-  const [loading, setLoading] = useState(initialItems.length === 0);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(
+    !disableClientFetch && initialItems.length === 0 && !initialError
+  );
+  const [error, setError] = useState<string | null>(initialError);
 
   useEffect(() => {
-    if (initialItems.length > 0) return;
+    if (disableClientFetch) {
+      setItems(initialItems);
+      setError(initialError);
+      setLoading(false);
+      return;
+    }
+    if (initialItems.length > 0 || initialError) return;
     let mounted = true;
 
     async function load() {
       try {
         setLoading(true);
-        const result: RssFeedResult = await fetchRssFeed(feedUrl, maxItems);
+        setError(null);
+        setItems([]);
+        let result: RssFeedResult;
+        if (useProxy) {
+          const response = await fetch(
+            `/api/v1/rss?url=${encodeURIComponent(feedUrl)}&maxItems=${maxItems}`
+          );
+          const payload = await response.json() as {
+            success?: boolean;
+            data?: RssFeedResult;
+            error?: string;
+          };
+          result = payload.data || { items: [], error: payload.error || "Failed to load feed" };
+        } else {
+          result = await fetchRssFeed(feedUrl, maxItems);
+        }
         if (mounted) {
           if (result.error) {
+            setItems([]);
             setError(result.error);
           } else {
             setItems(result.items);
@@ -45,7 +81,7 @@ export function RssFeedBlock({ feedUrl, maxItems = 3, initialItems = [] }: RssFe
     return () => {
       mounted = false;
     };
-  }, [feedUrl, maxItems, initialItems.length]);
+  }, [feedUrl, maxItems, initialItems, initialError, useProxy, disableClientFetch]);
 
   if (!feedUrl) return null;
 
