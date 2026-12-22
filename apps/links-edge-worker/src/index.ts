@@ -232,6 +232,19 @@ async function reserveClick(env: Env, linkId: string, limit: number): Promise<"r
 
 const WORKER_START_TIME = Date.now();
 
+function applyEdgeSecurityHeaders(headers: Headers): Headers {
+  headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Frame-Options", "SAMEORIGIN");
+  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  return headers;
+}
+
+function buildUnlockCookie(slug: string, unlockToken: string, isHttps: boolean): string {
+  const secureAttr = isHttps ? "; Secure" : "";
+  return `sunshade_unlocked_${slug}=${unlockToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=300${secureAttr}`;
+}
+
 function escapeHtml(str: string): string {
   return str
     .replace(/&/g, "&amp;")
@@ -465,10 +478,13 @@ export default {
         }
         return new Response(JSON.stringify({ success: true, purged: true }), {
           status: 200,
-          headers: { "Content-Type": "application/json" },
+          headers: applyEdgeSecurityHeaders(new Headers({ "Content-Type": "application/json" })),
         });
       } catch {
-        return new Response(JSON.stringify({ success: false, error: "Purge failed" }), { status: 500 });
+        return new Response(JSON.stringify({ success: false, error: "Purge failed" }), {
+          status: 500,
+          headers: applyEdgeSecurityHeaders(new Headers({ "Content-Type": "application/json" })),
+        });
       }
     }
 
@@ -749,7 +765,7 @@ export default {
         const promptHtml = PASSWORD_GATE_HTML.replace("{{ERROR_BLOCK}}", errorBlock);
         return new Response(promptHtml, {
           status: 401,
-          headers: { "Content-Type": "text/html; charset=utf-8" },
+          headers: applyEdgeSecurityHeaders(new Headers({ "Content-Type": "text/html; charset=utf-8" })),
         });
       }
     }
@@ -768,7 +784,7 @@ export default {
         .replace("{{DESTINATION_URL}}", escapeHtml(linkRecord.destination_url))
         .replace("{{CONTINUE_URL}}", escapeHtml(continueUrl.toString()));
 
-      const headers = new Headers({ "Content-Type": "text/html; charset=utf-8" });
+      const headers = applyEdgeSecurityHeaders(new Headers({ "Content-Type": "text/html; charset=utf-8" }));
       if (unlockedViaPost) {
         const unlockToken = await generateUnlockToken(
           slug,
@@ -777,7 +793,7 @@ export default {
         );
         headers.set(
           "Set-Cookie",
-          `sunshade_unlocked_${slug}=${unlockToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=300`
+          buildUnlockCookie(slug, unlockToken, url.protocol === "https:")
         );
       }
 
@@ -842,7 +858,7 @@ export default {
       );
       redirectHeaders.set(
         "Set-Cookie",
-        `sunshade_unlocked_${slug}=${unlockToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=300`
+        buildUnlockCookie(slug, unlockToken, url.protocol === "https:")
       );
     }
 
