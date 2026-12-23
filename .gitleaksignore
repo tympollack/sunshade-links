@@ -1,0 +1,7 @@
+# Verified historical false positives: unit test fixtures (SHA-256 hash & DID format test)
+30d2164e2c3dc1dece070818982bf717460a6f64:apps/links-edge-worker/src/__tests__/worker.test.ts:generic-api-key:253
+1f873ecb9e0a61342d38e9d61a69f600a1782ca5:apps/links-edge-worker/src/__tests__/worker.test.ts:generic-api-key:189
+1f873ecb9e0a61342d38e9d61a69f600a1782ca5:packages/htn-trust-engine/src/__tests__/htn.test.ts:generic-api-key:10
+da65eb504fc6e53425ea579133cf8d431ed0b9bf:apps/links-edge-worker/src/__tests__/worker.test.ts:generic-api-key:189
+afd864030e9983dc2ba06da9f69dc0f4cbec7a7a:packages/htn-trust-engine/src/__tests__/htn.test.ts:generic-api-key:10
+9ace2718217198f5b28848c890742ae6c57adde5:packages/htn-trust-engine/src/__tests__/htn.test.ts:generic-api-key:10
