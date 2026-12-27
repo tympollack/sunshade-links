@@ -39,6 +39,9 @@ jobs:
       - name: TypeScript Compiler Verification
         run: npx tsc --noEmit
 
+      - name: Lint
+        run: npm run lint
+
       - name: Run Test Suite
         run: npm test
 

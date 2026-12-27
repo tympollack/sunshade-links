@@ -6,6 +6,7 @@ const DUMMY_ORIGIN = 'https://links.invalid';
  */
 export function sanitizeNextPath(next: string | null | undefined, fallback = '/links'): string {
   if (!next || typeof next !== 'string') return fallback;
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what this sanitizer must detect
   if (/[\u0000-\u001f\u007f]/.test(next)) return fallback;
   if (!next.startsWith('/') || next.startsWith('//') || next.includes('\\') || next.includes('://')) {
     return fallback;
