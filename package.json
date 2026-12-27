@@ -10,7 +10,7 @@
     "dev": "npm run dev --workspace=@sunshade/links-dashboard",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "lint": "npm run lint --workspaces --if-present",
+    "lint": "eslint --max-warnings 133",
     "cf:provision": "node scripts/provision-cloudflare.mjs",
     "test": "vitest run"
   },
@@ -18,7 +18,10 @@
     "node": ">=22.12.0"
   },
   "devDependencies": {
+    "@digitalcanopy/eslint-config": "^0.2.0",
     "@types/node": "^20.17.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "typescript": "^5.7.3",
     "vitest": "^3.0.5"
   }
